@@ -42,7 +42,7 @@ Click **Usar mi sesión de GitHub CLI** to use an existing GitHub CLI session. A
 
 1. Click **Conectar con un token personal**, then **Crear token** to create a fine-grained personal access token.
 2. Select a resource owner and the repositories you want to monitor.
-3. Set **Actions**, **Checks**, **Contents**, and **Pull requests** to **Read-only**. GitHub already includes read access to **Metadata**. Only **Actions** is required. Without the others, the app cannot recognize timeouts and billing blocks, check deleted branches, or follow pull requests.
+3. Set **Actions**, **Checks**, **Contents**, and **Pull requests** to **Read-only**. GitHub already includes read access to **Metadata**. Only **Actions** is required. Without the others, the app cannot recognize timeouts and billing blocks, check deleted branches, or follow pull requests. To see your remaining Actions minutes, also set the account permission **Plan** to **Read-only**.
 4. Paste the token into the app, click **Conectar**, and select the repositories to monitor.
 
 A fine-grained token has one resource owner. For private organization repositories, GitHub may require SSO during token creation and the organization may require approval. ActionsWatcher connects to `github.com`. [GitHub personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [SSO authorization](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
@@ -61,6 +61,18 @@ After you hide something, **Deshacer** (Undo) stays visible for 8 seconds. Later
 The **Historial** (History) tab keeps the full list with search and filters. Open any run to see its jobs, and expand a job to see its steps. Right-click a row for more actions, such as copying its link.
 
 The panel title and the menu bar icon show the same summary, by priority: failures, sign-in or connection trouble, changes that wait for you, and running work. The menu bar counts only releases among the changes that wait for you. Running work and connection trouble never hide a failure. If a repository could not be read, the app does not claim that everything is fine.
+
+### Remaining Actions minutes
+
+The bottom of **Ahora** shows how many included minutes your personal account has left this month and when they renew. It turns orange at 10% and red at zero. Click it to open billing on GitHub.
+
+GitHub grants the allowance in dollars, and its API reports only usage. The app subtracts that usage from the documented allowance of your plan, $12 for Free and $18 for Pro, and shows the result as standard Linux minutes. A Windows minute costs about 1.7 of them and a macOS minute about 10. Public repositories are not counted. The figure is an estimate, it does not cover organizations, and it is hidden for other plans. [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+
+With GitHub CLI, the token needs the `user` scope. If the minutes do not appear, run this command and reopen the app.
+
+```sh
+gh auth refresh -h github.com -s user
+```
 
 ### Keyboard shortcuts
 

@@ -48,6 +48,8 @@ enum DemoContent {
                 phase: .validating, since: .now.addingTimeInterval(-132))
         ]
     }
+    static var allowance: ActionsAllowance { ActionsAllowance(included: 18, used: 6.9, resetsAt: .now.addingTimeInterval(12.5 * 86_400)) }
+    static var lowAllowance: ActionsAllowance { ActionsAllowance(included: 18, used: 16.8, resetsAt: .now.addingTimeInterval(5.5 * 86_400)) }
     static var jobs: [WorkflowJob] { [
         WorkflowJob(id: 1, name: "Lint & format", status: "completed", conclusion: "success", steps: [
             WorkflowStep(name: "Check out repository", status: "completed", conclusion: "success", number: 1),

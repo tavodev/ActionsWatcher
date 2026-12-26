@@ -20,6 +20,7 @@
 - Un solo resumen para el panel y el icono de la barra de menús, que ya no indica calma si un repositorio no se pudo leer.
 - **Ajustes** se abre en su propia ventana e incluye repositorios, notificaciones y Claude Code.
 - Los jobs se despliegan en su lugar para mostrar sus pasos, y las filas tienen menús contextuales.
+- Minutos de Actions que le quedan a tu plan personal y cuándo se renuevan.
 - Atajos de teclado para pestañas, búsqueda, actualización, ajustes, cerrar y salir.
 - `scripts/install.sh` firma con una identidad estable e instala en `~/Applications`.
 - Corrección de pegar y seleccionar todo en los campos de texto, de las duraciones erróneas en ejecuciones antiguas y del consumo de CPU con el panel cerrado.

@@ -21,12 +21,16 @@ struct DashboardView: View {
             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
             if store.tab == .history { HistoryView(store: store) }
             else {
-                FittingScroll(height: $contentHeight, maxHeight: Theme.panelMaxHeight - 92) {
+                FittingScroll(height: $contentHeight, maxHeight: Theme.panelMaxHeight - 92 - (currentAllowance == nil ? 0 : AllowanceFooter.height)) {
                     VStack(spacing: 12) { inbox }.padding(.horizontal, 16).padding(.bottom, 16)
                 }
+                if let currentAllowance { AllowanceFooter(store: store, allowance: currentAllowance).padding(.top, -12) }
             }
         }
     }
+
+    /// Last month's numbers say nothing about this one.
+    private var currentAllowance: ActionsAllowance? { store.allowance.flatMap { $0.resetsAt > .now ? $0 : nil } }
 
     // MARK: - Now
 
@@ -134,6 +138,52 @@ struct DashboardView: View {
         if let updated, !store.isDemo, parts.count < 3 { parts.append(relativeAge(updated, now: now)) }
         let text = parts.joined(separator: " · ")
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+// MARK: - Allowance
+
+/// Always at the bottom of the panel, and quiet until the minutes run low.
+struct AllowanceFooter: View {
+    static let height: CGFloat = 44
+    @ObservedObject var store: MonitorStore
+    let allowance: ActionsAllowance
+    @State private var hovering = false
+
+    var body: some View {
+        Button { store.open(URL(string: "https://github.com/settings/billing")!) } label: {
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    if allowance.level != .comfortable {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(color)
+                    }
+                    Text(title).foregroundStyle(allowance.level == .comfortable ? Theme.secondary : Color.primary)
+                    Spacer(minLength: 8)
+                    Text("Se renuevan en \(renewal)").foregroundStyle(Theme.secondary)
+                }.font(.subheadline).monospacedDigit().lineLimit(1)
+                Capsule().fill(Theme.control).frame(height: 4).overlay(alignment: .leading) {
+                    GeometryReader { bar in Capsule().fill(color).frame(width: bar.size.width * (1 - allowance.usedFraction)) }
+                }
+            }.padding(.horizontal, 16).frame(height: Self.height)
+                .background(hovering ? Theme.hover : .clear).contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { hovering = $0 }
+            .overlay(alignment: .top) { Divider() }
+            .help("Minutos de Linux incluidos en el plan de @\(store.user ?? "GitHub"). Un minuto de Windows gasta 1.7 y uno de macOS, 10. Los repositorios públicos no gastan.")
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(title). Se renuevan en \(renewal). Abrir facturación en GitHub")
+    }
+
+    private var title: String {
+        allowance.level == .exhausted ? "Sin minutos de Actions"
+            : "Quedan \(allowance.remainingMinutes.formatted()) de \(allowance.includedMinutes.formatted()) min de Actions"
+    }
+    private var renewal: String { age(.now, now: allowance.resetsAt) }
+    private var color: Color {
+        switch allowance.level {
+        case .comfortable: Theme.accent
+        case .low: Theme.warning
+        case .exhausted: Theme.failure
+        }
     }
 }
 

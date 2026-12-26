@@ -28,6 +28,7 @@ Include the copyright notice and license text when distributing copies of the pr
 | `ActionsWatcherApp.swift` | App lifecycle, `NSStatusItem`, popover, menu and shortcuts, notifications, and native preview rendering |
 | `MonitorEngine.swift` | Session, polling cycle, retries, failure investigation, and events |
 | `MonitorSummary.swift` | The single summary shown by the panel title and the menu bar icon, and Spanish plurals |
+| `ActionsAllowance.swift` | Included Actions usage left this month, from the plan and the billing report |
 | `MonitorLedger.swift` | Persistent memory of processed runs, open failures, and dismissals |
 | `Attention.swift` | Rules for what counts as an open failure |
 | `ReleaseTrain.swift` | Stages of a change from pull request to production |
@@ -51,6 +52,8 @@ Include the copyright notice and license text when distributing copies of the pr
 The engine and the HTTP client are Swift actors, and UI state is isolated to the main actor. The engine returns a snapshot per cycle with the state to show and the events to announce. The interface makes no monitoring decisions.
 
 The app polls up to three repositories at a time. For each one, it fetches the 100 most recent runs and the 40 most recently updated pull requests. Every tenth cycle it also looks for older active runs and refreshes the workflow list, the default branch, and unresolved failures that left the list. Unchanged responses return 304 and reuse the decoded value.
+
+Billing is read apart from the cycle, every 10 minutes, or on a manual refresh if the last read is over a minute old. Its errors never affect the connection state. GitHub does not expose the included allowance, so `ActionsAllowance.includedByPlan` copies it from the documentation and must be updated if GitHub changes it.
 
 A failed cycle retries after 30 seconds at the default interval and doubles up to 5 minutes. Manual refresh, wake, and network recovery skip that wait, but never a GitHub rate limit. A 401 rereads the token once before asking the user to act. The app never stops `gh auth token` early because interrupting a token renewal can lose the stored session.
 

@@ -2,6 +2,10 @@ import Foundation
 
 public struct GitHubUser: Codable, Sendable {
     public let login: String
+    /// Only present when the token can read the account's billing plan.
+    public let plan: Plan?
+
+    public struct Plan: Codable, Sendable { public let name: String }
 }
 
 public struct Repository: Codable, Identifiable, Hashable, Sendable {

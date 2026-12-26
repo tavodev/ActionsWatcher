@@ -72,6 +72,9 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var repositoryErrors: [String: String] = [:]
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var nextRetry: Date?
+    @Published private(set) var allowance: ActionsAllowance?
+    /// The token works, but it cannot read the account's billing.
+    @Published private(set) var allowanceDenied = false
     @Published var isDemo = false
     /// Not tied to the account, so it is saved in the demo too and survives signing out.
     @Published var theme = AppTheme.automatic { didSet { defaults.set(theme.rawValue, forKey: "theme") } }
@@ -104,6 +107,7 @@ final class MonitorStore: ObservableObject {
     private var isSuspended = false
     private var undoTask: Task<Void, Never>?
     private var ledgerTask: Task<Void, Never>?
+    private var allowanceCheck: Date?
 
     init(demo: Bool = false) {
         defaults = .standard
@@ -267,6 +271,22 @@ final class MonitorStore: ObservableObject {
             apply(snapshot)
             next = pendingRefresh
         }
+        if sessionID == id, connection == .connected { Task { await refreshAllowance(force: force) } }
+    }
+
+    /// Billing changes slowly, so it is read far less often than the runs. A failure keeps the last known value.
+    private func refreshAllowance(force: Bool) async {
+        guard let engine, allowanceCheck.map({ Date.now.timeIntervalSince($0) >= (force ? 60 : 600) }) ?? true else { return }
+        let id = sessionID
+        allowanceCheck = .now
+        do {
+            let latest = try await engine.api().allowance(now: .now)
+            guard sessionID == id else { return }
+            allowance = latest; allowanceDenied = false
+        } catch GitHubError.forbidden {
+            guard sessionID == id else { return }
+            allowance = nil; allowanceDenied = true
+        } catch {}
     }
 
     private func apply(_ snapshot: MonitorSnapshot) {
@@ -525,6 +545,7 @@ final class MonitorStore: ObservableObject {
         repositories = []; selectedRepositories = []; repositoryPage = 0; canLoadMoreRepositories = false
         selectedRun = nil; jobs = []; lastUpdated = nil; nextRetry = nil; pendingRefresh = nil
         repositoryErrors = [:]; errorMessage = nil
+        allowance = nil; allowanceDenied = false; allowanceCheck = nil
         isConnecting = false; isRefreshing = false; isLoadingRepositories = false; jobsLoading = false; diagnosisLoading = false
         search = ""; filter = .all; tab = .now; screen = .onboarding
     }
@@ -535,11 +556,12 @@ final class MonitorStore: ObservableObject {
         resetSession(); isDemo = true; user = DemoContent.account
         repositories = DemoContent.repositories; selectedRepositories = Set(repositories.prefix(3).map(\.fullName))
         records = DemoContent.records; attention = DemoContent.attention; trains = DemoContent.trains
-        diagnoses = DemoContent.diagnoses; screen = .dashboard; lastUpdated = .now
+        diagnoses = DemoContent.diagnoses; allowance = DemoContent.allowance; screen = .dashboard; lastUpdated = .now
     }
 
     /// Everything resolved, to check the calm state.
     func showCalmDemo() {
+        allowance = DemoContent.lowAllowance
         attention = []; dismissedFailures = []; trains = []; records = records.filter { $0.run.state == .success }
     }
 

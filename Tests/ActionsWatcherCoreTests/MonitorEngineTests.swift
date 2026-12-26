@@ -32,6 +32,7 @@ private final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     func annotations(repository: String, jobID: Int) async throws -> [CheckAnnotation] { try check(); return [CheckAnnotation(message: notes[jobID])] }
     func stepLog(repository: String, jobID: Int, step: Int) async throws -> String? { try check(); return "FAILED tests/test_a.py::test_x - boom" }
     func refExists(repository: String, name: String) async throws -> Bool { try check(); return branches.contains(name) }
+    func allowance(now: Date) async throws -> ActionsAllowance? { try check(); return nil }
 }
 
 private final class MemoryStorage: LedgerStorage, @unchecked Sendable {
@@ -269,6 +270,7 @@ final class MonitorEngineTests: XCTestCase {
             func annotations(repository: String, jobID: Int) async throws -> [CheckAnnotation] { throw GitHubError.forbidden }
             func stepLog(repository: String, jobID: Int, step: Int) async throws -> String? { nil }
             func refExists(repository: String, name: String) async throws -> Bool { throw GitHubError.forbidden }
+            func allowance(now: Date) async throws -> ActionsAllowance? { throw GitHubError.forbidden }
         }
         github.runs = [run(1, "failure", branch: "fix/a")]
         let engine = MonitorEngine(login: "me", storage: storage, tokenSource: { _ in "token" }, makeClient: { [github] _ in NoPulls(github) })

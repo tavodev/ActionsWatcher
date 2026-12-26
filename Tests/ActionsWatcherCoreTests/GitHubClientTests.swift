@@ -178,6 +178,36 @@ final class GitHubClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(branch)
     }
 
+    func testAllowanceReadsTheCurrentMonthAndSkipsPublicRepositories() async throws {
+        MockURLProtocol.stub.set { request in
+            switch request.url!.path {
+            case "/user": return (200, [:], Data(#"{"login":"me","plan":{"name":"pro"}}"#.utf8))
+            case "/users/me/repos": return (200, [:], try JSONEncoder().encode([Repository(id: 1, fullName: "me/Open")]))
+            default:
+                XCTAssertEqual(request.url!.path, "/users/me/settings/billing/usage")
+                XCTAssertEqual(request.url!.query, "month=12&year=2026")
+                return (200, [:], Data(#"""
+                {"usageItems":[
+                {"product":"actions","unitType":"Minutes","grossAmount":6,"repositoryName":"secret"},
+                {"product":"actions","unitType":"Minutes","grossAmount":3,"repositoryName":"open"},
+                {"product":"actions","unitType":"GigabyteHours","grossAmount":5,"repositoryName":"secret"}
+                ]}
+                """#.utf8))
+            }
+        }
+        let allowance = try await makeClient().allowance(now: Date("2026-12-26T12:00:00Z", strategy: .iso8601))
+        XCTAssertEqual(allowance?.used, 6)
+        XCTAssertEqual(allowance?.remainingMinutes, 2000)
+    }
+
+    func testAllowanceWithoutBillingPermissionIsForbidden() async throws {
+        for account in [#"{"login":"me"}"#, #"{"login":"me","plan":{"name":"pro"}}"#] {
+            MockURLProtocol.stub.set { request in request.url!.path == "/user" ? (200, [:], Data(account.utf8)) : (404, [:], Data()) }
+            do { _ = try await makeClient().allowance(now: .now); XCTFail("Expected forbidden") }
+            catch { XCTAssertEqual(error as? GitHubError, .forbidden) }
+        }
+    }
+
     private func makeClient() -> GitHubClient {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
