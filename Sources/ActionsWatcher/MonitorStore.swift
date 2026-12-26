@@ -5,9 +5,43 @@ import Network
 import ServiceManagement
 import UserNotifications
 
-enum AppScreen { case dashboard, repositories, settings, onboarding }
+/// `repositories` is only the last step of the first setup. Later they are chosen in Settings.
+enum AppScreen { case dashboard, repositories, onboarding }
 enum DashboardTab: String, CaseIterable { case now = "Ahora", history = "Historial" }
 enum RunFilter: String, CaseIterable { case all = "Todas", active = "En curso", failed = "Fallidas" }
+/// The theme of the app. Automatic follows the Mac.
+enum AppTheme: String, CaseIterable {
+    case automatic, light, dark
+    var title: String {
+        switch self {
+        case .automatic: "Automático"
+        case .light: "Claro"
+        case .dark: "Oscuro"
+        }
+    }
+    var appearance: NSAppearance? {
+        switch self {
+        case .automatic: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+enum SettingsPane: Int { case general, repositories, notifications, claude }
+
+/// What was just hidden, so it can be brought back.
+struct Dismissal: Equatable { let key: String; let message: String }
+
+/// Something moving on its own: a change on its way or a run that belongs to none.
+enum ActiveItem: Identifiable {
+    case train(ReleaseTrain), run(RunRecord)
+    var id: String {
+        switch self {
+        case .train(let train): train.key
+        case .run(let record): record.id
+        }
+    }
+}
 
 /// Interface state. The engine decides what is broken, whose turn it is and what deserves an alert.
 @MainActor
@@ -18,6 +52,9 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var records: [RunRecord] = []
     @Published private(set) var attention: [AttentionItem] = []
     @Published private(set) var trains: [ReleaseTrain] = []
+    @Published private(set) var dismissedFailures: [AttentionItem] = []
+    @Published private(set) var dismissedTrains: [ReleaseTrain] = []
+    @Published private(set) var lastDismissal: Dismissal?
     @Published private(set) var diagnoses: [String: RunDiagnosis] = [:]
     @Published private(set) var connection: MonitorConnection = .connected
     @Published var repositories: [Repository] = []
@@ -36,9 +73,12 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var nextRetry: Date?
     @Published var isDemo = false
+    /// Not tied to the account, so it is saved in the demo too and survives signing out.
+    @Published var theme = AppTheme.automatic { didSet { defaults.set(theme.rawValue, forKey: "theme") } }
     @Published var isPanelVisible = false
     @Published var filter: RunFilter = .all
     @Published var search = ""
+    @Published var wantsSearchFocus = false
     @Published var refreshInterval = 30
     @Published var notifyFailures = true
     @Published var notifyTurns = true
@@ -47,6 +87,10 @@ final class MonitorStore: ObservableObject {
     @Published var notificationStatus: UNAuthorizationStatus = .notDetermined
     @Published var launchAtLogin = false
     @Published private(set) var clonePaths: [String: String] = [:]
+
+    static let repositoryLimit = 10
+    /// The app delegate owns the Settings window.
+    var openSettings: (SettingsPane) -> Void = { _ in }
 
     private let defaults: UserDefaults
     private var engine: MonitorEngine?
@@ -58,9 +102,12 @@ final class MonitorStore: ObservableObject {
     private var repositoryPage = 0
     private var pendingRefresh: Bool?
     private var isSuspended = false
+    private var undoTask: Task<Void, Never>?
+    private var ledgerTask: Task<Void, Never>?
 
     init(demo: Bool = false) {
         defaults = .standard
+        theme = defaults.string(forKey: "theme").flatMap(AppTheme.init) ?? .automatic
         if demo { enterDemo(); return }
         selectedRepositories = Set(defaults.stringArray(forKey: "repositories") ?? [])
         let savedInterval = defaults.integer(forKey: "refreshInterval")
@@ -87,19 +134,32 @@ final class MonitorStore: ObservableObject {
     /// Failures that nobody is already retrying.
     var urgentCount: Int { attention.filter { !$0.isRetrying }.count }
     var turns: [ReleaseTrain] { trains.filter(\.isYourTurn) }
-    /// Broken side branches are already in the attention list, and idle ones need nothing.
-    var trainsOnTheWay: [ReleaseTrain] {
-        trains.filter { !$0.isYourTurn && ($0.isRelease || $0.phase == .validating || $0.phase == .deploying) }
+    /// The one button that stands out: the first failure nobody is retrying, or the first turn.
+    var mostUrgentKey: String? { attention.first { !$0.isRetrying }?.key ?? turns.first?.key }
+    /// A broken change is already in the attention list, unless the owner dismissed it.
+    private var trainsOnTheWay: [ReleaseTrain] {
+        trains.filter { !$0.isYourTurn && $0.phase != .broken && $0.phase != .live
+            && ($0.isRelease || $0.phase == .validating || $0.phase == .deploying) }
     }
-    var otherActiveRuns: [RunRecord] {
-        let shown = Set(trainsOnTheWay.flatMap { train in train.runIDs.map { "\(train.repository)/\($0)" } })
-        return records.filter { $0.run.state.isActive && $0.run.role != .automation && !shown.contains($0.id) }
+    var liveTrains: [ReleaseTrain] { trains.filter { $0.phase == .live } }
+    var activeItems: [ActiveItem] {
+        let moving = trainsOnTheWay
+        let shown = Set(moving.flatMap { train in train.runIDs.map { "\(train.repository)/\($0)" } })
+        return moving.map(ActiveItem.train) + records.filter {
+            $0.run.state.isActive && $0.run.role != .automation && !shown.contains($0.id)
+        }.map(ActiveItem.run)
     }
-    var summary: RunState {
-        if urgentCount > 0 { return .failure }
-        if activeCount > 0 { return .running }
-        return records.isEmpty ? .neutral : .success
+    /// The release that a failed run is holding back.
+    func releaseBlocked(by record: RunRecord) -> ReleaseTrain? {
+        trains.first { $0.isRelease && $0.phase == .broken && $0.repository == record.repository && $0.runIDs.contains(record.run.id) }
     }
+    var summary: MonitorSummary { summary(turns: turns.count) }
+    /// The menu bar only counts releases, and the panel counts every change that waits.
+    func summary(turns: Int) -> MonitorSummary {
+        MonitorSummary(connection: connection, urgent: urgentCount, turns: turns, unreadable: repositoryErrors.count,
+            retrying: attention.count - urgentCount, running: activeCount, dismissed: dismissedFailures.count, hasRuns: !records.isEmpty)
+    }
+    func shortName(_ repository: String) -> String { RepositoryLabel.short(repository, among: selectedRepositories) }
     var visibleRecords: [RunRecord] {
         RunOrdering.sorted(records.filter { record in
             let matchesFilter = filter == .all || (filter == .active && record.run.state.isActive) ||
@@ -214,6 +274,8 @@ final class MonitorStore: ObservableObject {
         records = snapshot.records.filter { selectedRepositories.contains($0.repository) }
         attention = snapshot.attention.filter { selectedRepositories.contains($0.record.repository) }
         trains = snapshot.trains.filter { selectedRepositories.contains($0.repository) }
+        dismissedFailures = snapshot.dismissedFailures.filter { selectedRepositories.contains($0.record.repository) }
+        dismissedTrains = snapshot.dismissedTrains.filter { selectedRepositories.contains($0.repository) }
         repositoryErrors = snapshot.repositoryErrors; diagnoses = snapshot.diagnoses.merging(diagnoses) { new, _ in new }
             .filter { key, _ in snapshot.records.contains { $0.key == key } }
         connection = snapshot.connection; lastUpdated = snapshot.lastUpdated; nextRetry = snapshot.nextRetry
@@ -226,10 +288,39 @@ final class MonitorStore: ObservableObject {
         }
     }
 
-    func dismiss(_ key: String) {
-        attention.removeAll { $0.key == key }; trains.removeAll { $0.key == key }
+    func dismiss(_ item: AttentionItem) {
+        attention.removeAll { $0.key == item.key }; dismissedFailures.insert(item, at: 0)
+        if selectedRun?.key == item.record.key { closeRun() }
+        didDismiss(Dismissal(key: item.key, message: item.cause == .billing ? "Aviso descartado" : "Fallo de \(item.record.run.workflowName) descartado"))
+    }
+
+    func dismiss(_ train: ReleaseTrain) {
+        trains.removeAll { $0.key == train.key }; dismissedTrains.insert(train, at: 0)
+        didDismiss(Dismissal(key: train.key, message: "Oculto hasta que avance"))
+    }
+
+    private func didDismiss(_ dismissal: Dismissal) {
+        lastDismissal = dismissal
+        undoTask?.cancel()
+        undoTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            self?.lastDismissal = nil
+        }
+        updateLedger { _ = await $0.dismiss(dismissal.key) }
+    }
+
+    func restore(_ key: String) {
+        if lastDismissal?.key == key { undoTask?.cancel(); lastDismissal = nil }
+        if let index = dismissedFailures.firstIndex(where: { $0.key == key }) { attention.insert(dismissedFailures.remove(at: index), at: 0) }
+        if let index = dismissedTrains.firstIndex(where: { $0.key == key }) { trains.insert(dismissedTrains.remove(at: index), at: 0) }
+        updateLedger { _ = await $0.restore(key) }
+    }
+
+    /// One after another, so an undo never overtakes its dismissal.
+    private func updateLedger(_ change: @escaping @Sendable (MonitorEngine) async -> Void) {
         guard !isDemo, let engine else { return }
-        Task { _ = await engine.dismiss(key) }
+        let previous = ledgerTask
+        ledgerTask = Task { await previous?.value; await change(engine) }
     }
 
     func setSuspended(_ value: Bool) { isSuspended = value }
@@ -241,9 +332,16 @@ final class MonitorStore: ObservableObject {
         Task { await loadJobs(record) }
     }
 
-    func selectRun(id: Int, repository: String) {
-        if let record = records.first(where: { $0.run.id == id && $0.repository == repository }) { selectRun(record) }
+    func selectRun(_ run: WorkflowRun, repository: String) {
+        if let record = records.first(where: { $0.run.id == run.id && $0.repository == repository }) { selectRun(record) }
+        else { open(run.htmlURL) }
     }
+
+    func open(_ url: URL) {
+        if isDemo { explainDemo() } else { openGitHub(url) }
+    }
+
+    private func explainDemo() { errorMessage = "Estos son datos de ejemplo. Conecta tu cuenta para usar esta acción." }
 
     /// Opens what a notification talks about. Returns false when it is no longer available.
     func open(key: String) -> Bool {
@@ -252,7 +350,7 @@ final class MonitorStore: ObservableObject {
     }
 
     func record(forKey key: String) -> RunRecord? {
-        attention.first { $0.key == key }?.record ?? records.first { $0.key == key }
+        (attention + dismissedFailures).first { $0.key == key }?.record ?? records.first { $0.key == key }
     }
 
     func closeRun() { jobsRequestID = UUID(); selectedRun = nil; jobs = []; jobsLoading = false; jobsError = nil; diagnosisLoading = false }
@@ -281,7 +379,7 @@ final class MonitorStore: ObservableObject {
     // MARK: - Claude Code
 
     func fixWithClaude(_ record: RunRecord) async {
-        guard !isDemo else { return }
+        guard !isDemo else { explainDemo(); return }
         guard let diagnosis = await diagnosis(for: record) else { return }
         guard let url = ClaudeHandoff.url(record: record, diagnosis: diagnosis, clonePath: clonePaths[record.repository]),
               NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
@@ -292,9 +390,10 @@ final class MonitorStore: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    func copyContext(_ record: RunRecord) async {
-        guard let diagnosis = await diagnosis(for: record) else { return }
-        copy(ClaudeHandoff.prompt(record: record, diagnosis: diagnosis))
+    /// Returns whether the context reached the clipboard.
+    func copyContext(_ record: RunRecord) async -> Bool {
+        guard let diagnosis = await diagnosis(for: record) else { return false }
+        return copy(ClaudeHandoff.prompt(record: record, diagnosis: diagnosis))
     }
 
     private func diagnosis(for record: RunRecord) async -> RunDiagnosis? {
@@ -303,8 +402,9 @@ final class MonitorStore: ObservableObject {
         catch { errorMessage = error.localizedDescription; return nil }
     }
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+    @discardableResult func copy(_ text: String) -> Bool {
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
     }
 
     func setClonePath(_ path: String?, for repository: String) {
@@ -338,7 +438,7 @@ final class MonitorStore: ObservableObject {
             errorMessage = "Usa el formato propietario/repositorio o una URL de github.com."; return false
         }
         if selectedRepositories.contains(name) { return true }
-        guard selectedRepositories.count < 10 else { errorMessage = "Puedes monitorear hasta 10 repositorios a la vez."; return false }
+        guard selectedRepositories.count < Self.repositoryLimit else { errorMessage = "Puedes seguir hasta \(Self.repositoryLimit) repositorios a la vez."; return false }
         if isDemo {
             if !repositories.contains(where: { $0.fullName == name }) {
                 repositories.append(Repository(id: Int.random(in: 1000...9999), fullName: name))
@@ -361,9 +461,10 @@ final class MonitorStore: ObservableObject {
             selectedRepositories.remove(name)
             records.removeAll { $0.repository == name }; repositoryErrors.removeValue(forKey: name)
             attention.removeAll { $0.record.repository == name }; trains.removeAll { $0.repository == name }
+            dismissedFailures.removeAll { $0.record.repository == name }; dismissedTrains.removeAll { $0.repository == name }
             if selectedRun?.repository == name { closeRun() }
-        } else if selectedRepositories.count < 10 { selectedRepositories.insert(name) }
-        else { errorMessage = "Puedes monitorear hasta 10 repositorios a la vez." }
+        } else if selectedRepositories.count < Self.repositoryLimit { selectedRepositories.insert(name) }
+        else { errorMessage = "Puedes seguir hasta \(Self.repositoryLimit) repositorios a la vez." }
         persistSettings()
         if !isDemo { Task { await refresh(force: true) } }
     }
@@ -396,6 +497,13 @@ final class MonitorStore: ObservableObject {
         await updateNotificationStatus()
     }
 
+    /// Asks for permission, or opens System Settings when macOS no longer lets the app ask.
+    func enableNotifications() {
+        if notificationStatus == .denied {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+        } else { Task { await requestNotifications() } }
+    }
+
     func updateNotificationStatus() async {
         guard !isDemo else { return }
         notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
@@ -412,6 +520,7 @@ final class MonitorStore: ObservableObject {
 
     private func resetSession() {
         sessionID = UUID(); jobsRequestID = UUID(); pollTask?.cancel(); pollTask = nil; engine = nil
+        undoTask?.cancel(); lastDismissal = nil; dismissedFailures = []; dismissedTrains = []
         user = nil; records = []; attention = []; trains = []; diagnoses = [:]; connection = .connected
         repositories = []; selectedRepositories = []; repositoryPage = 0; canLoadMoreRepositories = false
         selectedRun = nil; jobs = []; lastUpdated = nil; nextRetry = nil; pendingRefresh = nil
@@ -431,7 +540,7 @@ final class MonitorStore: ObservableObject {
 
     /// Everything resolved, to check the calm state.
     func showCalmDemo() {
-        attention = []; trains = []; records = records.filter { $0.run.state == .success }
+        attention = []; dismissedFailures = []; trains = []; records = records.filter { $0.run.state == .success }
     }
 
     func exitDemo() {

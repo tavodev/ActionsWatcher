@@ -3,235 +3,204 @@ import SwiftUI
 
 struct DashboardView: View {
     @ObservedObject var store: MonitorStore
-    private var active: [RunRecord] { store.visibleRecords.filter { $0.run.state.isActive } }
-    private var recent: [RunRecord] { store.visibleRecords.filter { !$0.run.state.isActive } }
+    @Binding var contentHeight: CGFloat
 
     var body: some View {
-        VStack(spacing: 14) {
-            summary.padding(.horizontal, 22).padding(.top, 18)
-            segments(DashboardTab.allCases, selection: store.tab, title: \.rawValue) { store.tab = $0 }.padding(.horizontal, 22)
-            if store.tab == .history { historyControls }
-            ScrollView {
-                LazyVStack(spacing: 11) {
-                    banners
-                    if store.selectedRepositories.isEmpty { emptyRepositories }
-                    else if store.tab == .now { inbox }
-                    else { history }
-                }.padding(.horizontal, 22).padding(.bottom, 20)
-            }.scrollIndicators(.never)
+        VStack(spacing: 12) {
+            PanelHeader(title: title) { EmptyView() } detail: {
+                LiveClock(every: 5) { Text(detail(now: $0)) }
+            } actions: {
+                if !store.isDemo {
+                    if store.isRefreshing { ProgressView().controlSize(.small).frame(width: 28, height: 28).accessibilityLabel("Actualizando") }
+                    else { IconButton(symbol: "arrow.clockwise", label: "Actualizar ahora (⌘R)") { Task { await store.refresh(force: true) } } }
+                }
+                MoreMenu(store: store)
+            }.padding(.leading, 16)
+            Picker("Vista", selection: $store.tab) {
+                ForEach(DashboardTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
+            if store.tab == .history { HistoryView(store: store) }
+            else {
+                FittingScroll(height: $contentHeight, maxHeight: Theme.panelMaxHeight - 92) {
+                    VStack(spacing: 12) { inbox }.padding(.horizontal, 16).padding(.bottom, 16)
+                }
+            }
         }
     }
 
     // MARK: - Now
 
     @ViewBuilder private var inbox: some View {
-        let turns = store.turns, onTheWay = store.trainsOnTheWay, others = store.otherActiveRuns
-        if !store.attention.isEmpty {
-            SectionLabel(title: "NECESITA TU ATENCIÓN", trailing: "\(store.attention.count)").padding(.top, 2)
-            ForEach(store.attention) { FailureCard(store: store, item: $0) }
+        ErrorBanner(store: store)
+        if let dismissal = store.lastDismissal {
+            HStack {
+                Text(dismissal.message).lineLimit(1)
+                Spacer()
+                Button("Deshacer") { store.restore(dismissal.key) }.buttonStyle(ActionButtonStyle())
+            }.padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.groupRadius))
         }
-        if !turns.isEmpty {
-            SectionLabel(title: "TE TOCA", trailing: "\(turns.count)").padding(.top, 6)
-            ForEach(turns) { TrainCard(store: store, train: $0) }
-        }
-        if !onTheWay.isEmpty {
-            SectionLabel(title: "EN CAMINO", trailing: "\(onTheWay.count)").padding(.top, 6)
-            ForEach(onTheWay) { TrainCard(store: store, train: $0) }
-        }
-        if !others.isEmpty {
-            SectionLabel(title: "EN CURSO", trailing: "\(others.count)").padding(.top, 6)
-            ForEach(others) { row($0) }
-        }
-        if store.attention.isEmpty && turns.isEmpty && onTheWay.isEmpty && others.isEmpty {
-            if store.records.isEmpty { emptyRuns }
-            else {
-                EmptyState(symbol: "checkmark.circle", title: "Nada pendiente",
-                    message: "Te avisaremos si algo falla o cuando un release te espere.") {
-                    Button("Ver historial") { store.tab = .history }.buttonStyle(CardButton())
+        trouble
+        if store.selectedRepositories.isEmpty {
+            EmptyState(symbol: "square.stack.3d.up", title: "Elige qué quieres seguir", message: "Tus ejecuciones aparecerán aquí cuando elijas un repositorio.") {
+                Button("Elegir repositorios") { store.openSettings(.repositories) }.buttonStyle(ActionButtonStyle(prominent: true))
+            }
+        } else {
+            if !store.attention.isEmpty { RowGroup(title: "Requiere atención", items: store.attention) { FailureRow(store: store, item: $0) } }
+            if !store.turns.isEmpty { RowGroup(title: "Te toca", items: store.turns) { TrainRow(store: store, train: $0) } }
+            if !store.activeItems.isEmpty {
+                RowGroup(title: "En curso", items: store.activeItems) { item in
+                    switch item {
+                    case .train(let train): TrainRow(store: store, train: train)
+                    case .run(let record): RunRow(store: store, record: record)
+                    }
                 }
             }
-        }
-    }
-
-    // MARK: - History
-
-    private var historyControls: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                TextField("Buscar repositorio, rama o workflow…", text: $store.search)
-                    .textFieldStyle(.plain).font(.system(size: 11))
-                if !store.search.isEmpty {
-                    Button { store.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(HandButtonStyle()).foregroundStyle(Theme.muted).accessibilityLabel("Limpiar búsqueda")
-                }
-            }
-            HStack(spacing: 6) {
-                ForEach(RunFilter.allCases, id: \.self) { filter in
-                    Button(filter.rawValue) { store.filter = filter }
-                        .buttonStyle(HandButtonStyle()).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(store.filter == filter ? Theme.primary : Theme.secondary)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(store.filter == filter ? Theme.raised : .clear, in: Capsule())
-                        .accessibilityAddTraits(store.filter == filter ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-            }
-        }.padding(.horizontal, 22)
-    }
-
-    @ViewBuilder private var history: some View {
-        if store.visibleRecords.isEmpty { emptyRuns }
-        else {
-            if store.filter == .all && store.search.isEmpty { RunActivityStrip(records: store.records) { store.selectRun($0) } }
-            if !active.isEmpty {
-                SectionLabel(title: "EN CURSO", trailing: "\(active.count)").padding(.top, 2)
-                ForEach(active) { record in row(record) }
-            }
-            if !recent.isEmpty {
-                SectionLabel(title: store.filter == .failed ? "FALLIDAS" : "TERMINADAS", trailing: "\(recent.count)")
-                    .padding(.top, active.isEmpty ? 2 : 8)
-                ForEach(recent) { record in row(record) }
-            }
-        }
-    }
-
-    // MARK: - Shared
-
-    @ViewBuilder private var banners: some View {
-        if let error = store.errorMessage { ErrorBanner(message: error) { store.errorMessage = nil } }
-        if let message = store.connectionMessage {
-            ErrorBanner(message: store.needsSignIn ? message : "\(message) Mostramos el último estado conocido.")
-            if store.needsSignIn {
-                Button("Reintentar conexión") { Task { await store.refresh(force: true) } }.buttonStyle(CardButton(prominent: true))
-            }
-        } else if let failed = store.repositoryErrors.sorted(by: { $0.key < $1.key }).first {
-            ErrorBanner(message: "\(failed.key): \(failed.value)" + (store.repositoryErrors.count > 1 ? " Hay \(store.repositoryErrors.count - 1) más sin actualizar." : ""))
-        }
-        // Silence only means "all good" if alerts can actually arrive.
-        if !store.isDemo, store.tab == .now, store.notificationStatus == .notDetermined || store.notificationStatus == .denied {
-            HStack(spacing: 10) {
-                Image(systemName: "bell.slash").foregroundStyle(Theme.warning)
-                Text("Las notificaciones están apagadas.").font(.system(size: 11))
-                Spacer(minLength: 0)
-                Button(store.notificationStatus == .denied ? "Abrir Ajustes" : "Activar") {
-                    if store.notificationStatus == .denied {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
-                    } else { Task { await store.requestNotifications() } }
-                }.buttonStyle(CardButton())
-            }.padding(12).background(Theme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            if !store.liveTrains.isEmpty { RowGroup(title: "Recién publicado", items: store.liveTrains) { TrainRow(store: store, train: $0) } }
+            if nothingToShow { calm }
         }
         if store.isDemo {
-            Text("Vista de demostración · los estados no se actualizan.")
-                .font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                MetaText("Estás viendo datos de ejemplo.")
+                Spacer()
+                Button("Conectar mi cuenta") { store.exitDemo() }.buttonStyle(ActionButtonStyle())
+            }
         }
     }
 
-    private func segments<T: Hashable>(_ options: [T], selection: T, title: KeyPath<T, String>, select: @escaping (T) -> Void) -> some View {
-        HStack(spacing: 4) {
-            ForEach(options, id: \.self) { option in
-                Button { select(option) } label: {
-                    Text(option[keyPath: title]).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 8)
-                        .foregroundStyle(selection == option ? Theme.primary : Theme.secondary)
-                        .background(selection == option ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }.buttonStyle(HandButtonStyle()).accessibilityAddTraits(selection == option ? .isSelected : [])
+    private var nothingToShow: Bool {
+        store.attention.isEmpty && store.turns.isEmpty && store.activeItems.isEmpty && store.liveTrains.isEmpty
+    }
+
+    /// Calm is only green when everything could be read.
+    @ViewBuilder private var calm: some View {
+        switch store.summary {
+        case .calm(let dismissed):
+            EmptyState(symbol: dismissed == 0 ? "checkmark.circle" : "tray", color: dismissed == 0 ? Theme.success : Theme.secondary, title: "Nada pendiente",
+                message: dismissed == 0 ? "Te avisaremos si algo falla o si un release te espera."
+                    : "\(dismissed == 1 ? "Un fallo descartado sigue" : "\(dismissed) fallos descartados siguen") sin resolverse.") {
+                if dismissed > 0 { Button("Ver en Historial") { store.tab = .history }.buttonStyle(ActionButtonStyle()) }
             }
-        }.padding(4).background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var summary: some View {
-        HStack(alignment: .center, spacing: 12) {
-            StatusIcon(state: store.summary, size: 24)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(headline).font(.system(size: 17, weight: .semibold)).tracking(-0.4)
-                Text(detail).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }.accessibilityElement(children: .combine)
-    }
-
-    private var headline: String {
-        let urgent = store.urgentCount, turns = store.turns.count
-        if urgent > 0 { return urgent == 1 ? "Un fallo necesita tu atención" : "\(urgent) fallos necesitan tu atención" }
-        if turns > 0 { return turns == 1 ? "Un cambio te espera" : "\(turns) cambios te esperan" }
-        if store.activeCount > 0 { return "Todo en marcha" }
-        return store.records.isEmpty ? "Tu próximo push empieza aquí" : "Todo en verde"
-    }
-
-    private var detail: String {
-        var parts = ["\(store.selectedRepositories.count) \(store.selectedRepositories.count == 1 ? "repositorio" : "repositorios")"]
-        if store.activeCount > 0 { parts.append("\(store.activeCount) en curso") }
-        if store.urgentCount > 0, !store.turns.isEmpty { parts.append(store.turns.count == 1 ? "un cambio te espera" : "\(store.turns.count) cambios te esperan") }
-        return parts.joined(separator: " · ")
-    }
-
-    private func row(_ record: RunRecord) -> some View {
-        Button { store.selectRun(record) } label: {
-            RunRow(record: record, stale: store.repositoryErrors[record.repository] != nil)
-        }.buttonStyle(HandButtonStyle()).accessibilityLabel("\(record.repository), \(record.run.workflowName) número \(record.run.runNumber), \(record.run.title), rama \(record.run.headBranch ?? "desconocida"), \(record.run.state.label). Ver jobs y pasos")
-    }
-
-    private var emptyRepositories: some View {
-        EmptyState(symbol: "square.stack.3d.up", title: "Elige qué quieres seguir", message: "Tus workflows aparecerán aquí después de seleccionar un repositorio.") {
-            Button("Elegir repositorios") { store.screen = .repositories }.buttonStyle(AccentButton())
+        case .empty:
+            EmptyState(symbol: "tray", title: store.isRefreshing ? "Buscando ejecuciones…" : "Sin ejecuciones todavía",
+                message: "Cuando ejecutes un workflow, podrás seguirlo desde aquí.") { EmptyView() }
+        default:
+            EmptyState(symbol: "questionmark.circle", title: "Nada pendiente, hasta donde sabemos",
+                message: "Lo confirmaremos cuando podamos leer todos tus repositorios.") { EmptyView() }
         }
     }
 
-    private var emptyRuns: some View {
-        EmptyState(symbol: store.isRefreshing ? "arrow.clockwise" : "tray", title: store.isRefreshing ? "Buscando ejecuciones…" : "Sin ejecuciones aquí",
-            message: store.search.isEmpty && store.filter == .all ? "Cuando ejecutes un workflow, podrás seguirlo desde aquí." : "Prueba con otro filtro o término de búsqueda.") { EmptyView() }
-    }
-}
+    // MARK: - Trouble
 
-struct RunRow: View {
-    let record: RunRecord
-    var stale = false
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            StatusIcon(state: record.run.state, size: 18).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Text(record.run.workflowName).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(stale ? "Sin actualizar" : record.run.state.label)
-                        .font(.system(size: 9, weight: .medium)).foregroundStyle(stale ? Theme.warning : record.run.state.color)
+    @ViewBuilder private var trouble: some View {
+        if let message = store.connectionMessage {
+            NoticeBanner(symbol: store.needsSignIn ? "person.crop.circle.badge.exclamationmark" : "wifi.exclamationmark", message: message) {
+                if store.needsSignIn {
+                    Button("Reintentar") { Task { await store.refresh(force: true) } }.buttonStyle(ActionButtonStyle())
                 }
-                Text(record.repository).font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Theme.secondary).lineLimit(1)
-                Text(record.run.title).font(.system(size: 11)).foregroundStyle(Theme.secondary.opacity(0.85)).lineLimit(1)
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 9))
-                    Text(record.run.headBranch ?? "sin rama").lineLimit(1).truncationMode(.middle)
-                    Text("· #\(record.run.runNumber)")
-                    Spacer(minLength: 4)
-                    Image(systemName: "stopwatch").font(.system(size: 9))
-                    LiveClock { now in
-                        Text(elapsed(record.run, now: now)).monospacedDigit()
-                    }
-                }.font(.system(size: 9)).foregroundStyle(Theme.muted)
             }
-        }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovering ? Theme.raised : Theme.surface, in: RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(hovering ? Theme.accent.opacity(0.22) : Theme.border))
-            .contentShape(RoundedRectangle(cornerRadius: 11)).onHover { hovering = $0 }
+        } else if let failed = store.repositoryErrors.sorted(by: { $0.key < $1.key }).first {
+            let others = store.repositoryErrors.count - 1
+            NoticeBanner(message: "\(store.shortName(failed.key)): \(failed.value)" + (others > 0 ? " Hay \(others) más sin actualizar." : "")) { EmptyView() }
+        }
+        // Silence only means "all good" if alerts can actually arrive.
+        if !store.isDemo, store.notificationStatus == .notDetermined || store.notificationStatus == .denied {
+            NoticeBanner(symbol: "bell.slash.fill", message: "Las notificaciones están apagadas.") {
+                Button(store.notificationStatus == .denied ? "Abrir Ajustes" : "Activar") { store.enableNotifications() }.buttonStyle(ActionButtonStyle())
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var title: String {
+        if store.selectedRepositories.isEmpty { return "Sin repositorios" }
+        if store.records.isEmpty, store.isRefreshing, store.lastUpdated == nil { return "Actualizando…" }
+        return store.summary.title
+    }
+
+    private func detail(now: Date) -> String {
+        let updated = store.lastUpdated
+        if store.hasSyncTrouble {
+            let data = updated.map { "Datos de \(relativeAge($0, now: now))" } ?? "Aún sin datos"
+            guard let retry = store.nextRetry, !store.needsSignIn else { return data }
+            return "\(data) · reintento \(retry > now ? "en \(Int(retry.timeIntervalSince(now).rounded(.up))) s" : "en breve")"
+        }
+        var parts: [String] = []
+        if store.urgentCount > 0, !store.turns.isEmpty { parts.append(MonitorSummary.turns(store.turns.count).title.lowercased()) }
+        if store.activeCount > 0 { parts.append("\(store.activeCount) en curso") }
+        if !store.dismissedFailures.isEmpty { parts.append(counted(store.dismissedFailures.count, "fallo descartado", "fallos descartados")) }
+        if parts.isEmpty { parts.append(counted(store.selectedRepositories.count, "repositorio", "repositorios")) }
+        if let updated, !store.isDemo, parts.count < 3 { parts.append(relativeAge(updated, now: now)) }
+        let text = parts.joined(separator: " · ")
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 }
 
-struct EmptyState<Action: View>: View {
-    let symbol: String
-    let title: String
-    let message: String
-    @ViewBuilder let action: () -> Action
+// MARK: - History
+
+struct HistoryView: View {
+    @ObservedObject var store: MonitorStore
+    @FocusState private var searching: Bool
+    private var isFiltered: Bool { store.filter != .all || !store.search.isEmpty }
+
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 29, weight: .light)).foregroundStyle(Theme.accent).padding(.top, 28)
-            Text(title).font(.system(size: 15, weight: .semibold))
-            Text(message).font(.system(size: 11)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            action()
-        }.padding(24).frame(maxWidth: .infinity)
+        let visible = store.visibleRecords
+        let active = visible.filter(\.run.state.isActive), finished = visible.filter { !$0.run.state.isActive }
+        VStack(spacing: 8) {
+            SearchField(prompt: "Buscar repositorio, rama o workflow", text: $store.search).focused($searching)
+            Picker("Filtro", selection: $store.filter) {
+                ForEach(RunFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+        }.padding(.horizontal, 16)
+            .task(id: store.wantsSearchFocus) { if store.wantsSearchFocus { searching = true; store.wantsSearchFocus = false } }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ErrorBanner(store: store)
+                if !isFiltered {
+                    if !store.records.isEmpty { RunActivityStrip(records: store.records) { store.selectRun($0) } }
+                    dismissed
+                }
+                if !active.isEmpty { RowGroup(title: "En curso", items: active, lazy: true) { RunRow(store: store, record: $0) } }
+                if !finished.isEmpty {
+                    RowGroup(title: store.filter == .failed ? "Fallidas" : "Terminadas", items: finished, lazy: true) { RunRow(store: store, record: $0) }
+                }
+                if visible.isEmpty {
+                    EmptyState(symbol: "tray", title: store.isRefreshing && !isFiltered ? "Buscando ejecuciones…" : "Sin ejecuciones aquí",
+                        message: isFiltered ? "Prueba con otro filtro o término de búsqueda." : "Cuando ejecutes un workflow, podrás seguirlo desde aquí.") { EmptyView() }
+                }
+            }.padding(.horizontal, 16).padding(.bottom, 16)
+        }.frame(height: Theme.panelMaxHeight - 160)
+    }
+
+    @ViewBuilder private var dismissed: some View {
+        if !store.dismissedFailures.isEmpty {
+            RowGroup(title: "Descartados", items: store.dismissedFailures) { item in
+                DismissedRow(title: item.cause == .billing ? "Bloqueo de facturación" : "\(item.record.run.workflowName) · \(store.shortName(item.record.repository))",
+                    detail: item.cause == .billing ? AttentionRules.owner(item.record.repository) : item.record.run.headBranch ?? "sin rama") { store.restore(item.key) }
+            }
+        }
+        let turns = store.dismissedTrains.filter(\.isYourTurn)
+        if !turns.isEmpty {
+            RowGroup(title: "Ocultos hasta que avancen", items: turns) { train in
+                DismissedRow(title: train.pull.title, detail: "\(store.shortName(train.repository)) #\(String(train.pull.number))") { store.restore(train.key) }
+            }
+        }
+    }
+}
+
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.secondary).accessibilityHidden(true)
+            TextField(prompt, text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.secondary).accessibilityLabel("Limpiar búsqueda")
+            }
+        }.font(.callout).padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Theme.control, in: RoundedRectangle(cornerRadius: Theme.controlRadius))
     }
 }

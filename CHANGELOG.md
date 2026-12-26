@@ -14,6 +14,13 @@
 - Report runs that finish between checks, during sleep, or while the app is closed.
 - Start and recover without a network connection, keep the connected `gh` account, and reread an expired token.
 - Successful runs are silent by default. The previous success setting is not carried over.
+- Follow the light or dark appearance and the contrast setting of your Mac, or choose a light or dark theme in **Ajustes**. The fixed navy theme and the pointing-hand cursor are gone.
+- Redesigned panel that adapts its height, groups related rows, and highlights one action at a time.
+- Undo a dismissal, or restore it later from **Historial**.
+- One summary for the panel and the menu bar icon, which no longer reports calm when a repository could not be read.
+- **Ajustes** opens in its own window and includes repositories, notifications, and Claude Code.
+- Jobs expand in place to show their steps, and rows have context menus.
+- Keyboard shortcuts for tabs, search, refresh, settings, closing, and quitting.
 - `scripts/install.sh` signs with a stable identity and installs in `~/Applications`.
 - Fix paste and select all in text fields, incorrect durations for old runs, and CPU use with the panel closed.
 

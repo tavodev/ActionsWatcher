@@ -1,297 +1,234 @@
 import ActionsWatcherCore
 import SwiftUI
 
+/// One run: the cause first, then its jobs. Each job opens in place.
 struct RunDetailView: View {
     @ObservedObject var store: MonitorStore
     let record: RunRecord
-    @State private var copied = false
-    @State private var selectedJobID: Int?
-    @State private var showAllJobs = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var progress: WorkflowProgress { WorkflowProgress(jobs: store.jobs) }
-    private var focusedJob: WorkflowJob? { JobFocus.preferred(in: store.jobs, selectedID: selectedJobID) }
-    private var displayedJobs: [WorkflowJob] {
-        let ordered = JobFocus.ordered(store.jobs)
-        if showAllJobs { return ordered }
-        var visible = Array(ordered.prefix(4))
-        if let focusedJob, !visible.contains(where: { $0.id == focusedJob.id }), !visible.isEmpty {
-            visible[visible.count - 1] = focusedJob
-        }
-        return visible
-    }
+    @Binding var contentHeight: CGFloat
+    private var run: WorkflowRun { record.run }
+    private var diagnosis: RunDiagnosis? { store.diagnoses[record.key].flatMap { $0.cause == .cancelled ? nil : $0 } }
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    HStack(alignment: .top, spacing: 6) {
-                        PageHeading(title: record.run.workflowName, subtitle: record.repository) { store.closeRun() }
-                        IconButton(symbol: copied ? "checkmark" : "link", label: copied ? "Enlace copiado" : "Copiar enlace de la ejecución") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(record.run.htmlURL.absoluteString, forType: .string)
-                            copied = true
-                        }.disabled(store.isDemo)
-                    }.id("run-top")
-                    if let diagnosis = store.diagnoses[record.key], diagnosis.cause != .cancelled {
-                        FailureDetail(store: store, record: record, diagnosis: diagnosis)
-                    } else if store.diagnosisLoading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Buscando la causa en el log…").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                        }
-                    }
+        VStack(spacing: 12) {
+            PanelHeader(title: "\(run.workflowName) · \(store.shortName(record.repository))") {
+                IconButton(symbol: "chevron.left", label: "Volver") { store.closeRun() }.keyboardShortcut(.cancelAction)
+            } detail: {
+                LiveClock { now in
+                    Text("\(run.headBranch ?? "sin rama") · #\(run.runNumber) · \(elapsed(run, now: now))").truncationMode(.middle).monospacedDigit()
+                }
+            } actions: {
+                CopyButton { store.copy(run.htmlURL.absoluteString) } label: { copied in
+                    Image(systemName: copied ? "checkmark" : "link").font(.headline.weight(.medium)).frame(width: 28, height: 28).contentShape(Rectangle())
+                        .help(copied ? "Enlace copiado" : "Copiar enlace").accessibilityLabel(copied ? "Enlace copiado" : "Copiar enlace")
+                }.buttonStyle(.plain)
+                IconButton(symbol: "arrow.up.forward.square", label: "Abrir en GitHub") { store.open(run.htmlURL) }
+            }.padding(.leading, 8)
+            FittingScroll(height: $contentHeight, maxHeight: Theme.panelMaxHeight - 60) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ErrorBanner(store: store)
+                    if let diagnosis { FailureCauseView(store: store, record: record, diagnosis: diagnosis) }
+                    else if store.diagnosisLoading { loading("Buscando la causa en el log…") }
                     overview
-
-                    if let error = store.jobsError {
-                        ErrorBanner(message: error)
-                        Button("Reintentar") { Task { await store.loadJobs(record) } }
-                            .buttonStyle(HandButtonStyle()).foregroundStyle(Theme.accent)
-                    }
-                    if store.jobsLoading && store.jobs.isEmpty {
-                        loadingMap
-                    } else if store.jobs.isEmpty {
-                        if record.run.state.isActive {
-                            EmptyState(symbol: "clock", title: "Esperando al primer runner",
-                                message: "El mapa aparecerá cuando GitHub publique los jobs de esta ejecución.") { EmptyView() }
-                        } else {
-                            EmptyState(symbol: "tray", title: "Sin jobs", message: "Esta ejecución terminó sin crear jobs.") { EmptyView() }
-                        }
-                    } else {
-                        HStack {
-                            SectionLabel(title: "MAPA DE JOBS", trailing: "\(store.jobs.count) jobs")
-                            if store.jobsLoading { ProgressView().controlSize(.mini) }
-                        }
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(displayedJobs) { job in
-                                JobTile(job: job, isSelected: focusedJob?.id == job.id) {
-                                    selectedJobID = job.id
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
-                                        reader.scrollTo("job-inspector", anchor: .top)
-                                    }
-                                }
-                            }
-                        }
-                        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88),
-                            value: displayedJobs.map { "\($0.id)/\($0.status)/\($0.conclusion ?? "")" })
-
-                        if store.jobs.count > 4 {
-                            Button {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { showAllJobs.toggle() }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Text(showAllJobs ? "Mostrar menos jobs" : "Ver los \(store.jobs.count) jobs")
-                                    Image(systemName: showAllJobs ? "chevron.up" : "chevron.down").font(.system(size: 8))
-                                }.font(.system(size: 10)).frame(maxWidth: .infinity)
-                            }.buttonStyle(HandButtonStyle()).foregroundStyle(Theme.secondary)
-                        }
-
-                        if let job = focusedJob {
-                            VStack(alignment: .leading, spacing: 12) {
-                                SectionLabel(title: "EXPLORAR JOB")
-                                JobInspector(job: job).id(job.id)
-                                Button {
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
-                                        reader.scrollTo("run-top", anchor: .top)
-                                    }
-                                } label: {
-                                    Label("Volver al mapa", systemImage: "arrow.up")
-                                        .font(.system(size: 10)).frame(maxWidth: .infinity)
-                                }.buttonStyle(HandButtonStyle()).foregroundStyle(Theme.secondary)
-                            }.id("job-inspector")
-                        }
-                    }
-                    if store.isDemo {
-                        Text("Demostración · progreso y jobs de ejemplo.")
-                            .font(.system(size: 10)).foregroundStyle(Theme.muted)
-                    }
-                    Button { openGitHub(record.run.htmlURL) } label: {
-                        Label("Abrir ejecución en GitHub", systemImage: "arrow.up.right")
-                    }.buttonStyle(AccentButton()).disabled(store.isDemo)
-                }.padding(22)
-            }.scrollIndicators(.never)
+                    jobs
+                }.padding(.horizontal, 16).padding(.bottom, 16)
+            }
         }
     }
 
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 20) {
-                CompletionRing(progress: progress, state: record.run.state)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        StatePill(state: record.run.state)
-                        Spacer(minLength: 0)
-                        LiveClock { now in
-                            Text(elapsed(record.run, now: now)).font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(Theme.secondary).monospacedDigit()
-                        }
-                    }
-                    Text(record.run.title).font(.system(size: 13, weight: .semibold))
-                        .lineLimit(2).help(record.run.title)
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 9))
-                        Text(record.run.headBranch ?? "sin rama").lineLimit(1).truncationMode(.middle)
-                        Text("· #\(record.run.runNumber) · intento \(record.run.attempt)")
-                    }.font(.system(size: 9)).foregroundStyle(Theme.muted)
+        let progress = WorkflowProgress(jobs: store.jobs)
+        var facts = [run.state.label]
+        if progress.total > 0, run.state.isActive { facts.append("\(progress.finished) de \(counted(progress.total, "job", "jobs"))") }
+        if run.attempt > 1 { facts.append("intento \(run.attempt)") }
+        return HStack(alignment: .top, spacing: 8) {
+            ActivityGlyph(state: run.state).frame(width: 20, height: 17).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(run.title).font(.headline).lineLimit(3).textSelection(.enabled)
+                MetaText(facts.joined(separator: " · "))
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.groupRadius))
+            .contextMenu { RunMenu(store: store, record: record) }
+    }
+
+    @ViewBuilder private var jobs: some View {
+        if let error = store.jobsError {
+            NoticeBanner(message: error) { Button("Reintentar") { Task { await store.loadJobs(record) } }.buttonStyle(ActionButtonStyle()) }
+        }
+        if !store.jobs.isEmpty {
+            RowGroup(title: counted(store.jobs.count, "job", "jobs"), items: JobList.items(store.jobs)) { item in
+                switch item {
+                case .job(let job): JobRow(job: job, open: store.open)
+                case .skipped(let jobs): SkippedJobsRow(jobs: jobs)
                 }
             }
-            Rectangle().fill(Theme.border).frame(height: 1)
-            HStack(spacing: 0) {
-                metric(progress.succeeded, "Exitosos", Theme.success)
-                metric(progress.running, "En curso", Theme.accent)
-                metric(progress.queued, "En espera", Theme.warning)
-                metric(progress.failed, "Fallidos", Theme.failure)
-            }
-            let otherFinished = progress.finished - progress.succeeded - progress.failed
-            if otherFinished > 0 {
-                Text("\(otherFinished) jobs cancelados u omitidos")
-                    .font(.system(size: 8)).foregroundStyle(Theme.muted)
-            }
-        }.surface().animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: progress)
-    }
-
-    private func metric(_ value: Int, _ label: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(value)").font(.system(size: 16, weight: .semibold, design: .rounded))
-                .foregroundStyle(color).monospacedDigit().contentTransition(.numericText())
-            Text(label).font(.system(size: 8)).foregroundStyle(Theme.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-    }
-
-    private var loadingMap: some View {
-        VStack(spacing: 13) {
-            ActivityGlyph(state: .running, size: 27)
-            Text("Preparando el mapa de jobs…").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-        }.frame(maxWidth: .infinity).padding(.vertical, 30)
-    }
-}
-
-struct JobInspector: View {
-    let job: WorkflowJob
-    @State private var selectedStepNumber: Int?
-    @State private var showAllSteps = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var steps: [WorkflowStep] { (job.steps ?? []).sorted { $0.number < $1.number } }
-    private var progress: WorkflowProgress { WorkflowProgress(steps: steps) }
-    private var current: WorkflowStep? {
-        steps.first { $0.state == .running } ?? steps.first { $0.state == .failure } ??
-            steps.first { $0.state == .queued } ?? steps.last
-    }
-    private var selected: WorkflowStep? {
-        steps.first { $0.number == selectedStepNumber } ?? current
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            HStack(alignment: .top, spacing: 11) {
-                ActivityGlyph(state: job.state, size: 22).padding(.top, 1)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(job.name).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    Text("\(progress.finished) de \(progress.total) pasos terminados")
-                        .font(.system(size: 10)).foregroundStyle(Theme.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            if steps.isEmpty {
-                Text(job.state.isActive ? "GitHub todavía no ha publicado los pasos de este job." : "Este job terminó sin ejecutar ningún paso.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+        } else if store.jobsLoading { loading("Buscando los jobs…") }
+        else if store.jobsError == nil {
+            if run.state.isActive {
+                EmptyState(symbol: "clock", title: "Esperando al primer runner", message: "Los jobs aparecerán cuando GitHub los publique.") { EmptyView() }
             } else {
-                StepRail(steps: steps, selection: selected?.number, following: selectedStepNumber == nil) { number in
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { selectedStepNumber = number }
-                }
-                if let selected {
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack {
-                            Text(selected.state == .running ? "EN EJECUCIÓN" : "PASO \(selected.number) · \(selected.state.label.uppercased())")
-                                .font(.system(size: 8, weight: .semibold)).tracking(1.3).foregroundStyle(selected.state.color)
-                            Spacer()
-                            if selectedStepNumber != nil && selected.number != current?.number {
-                                Button("Seguir actual") { selectedStepNumber = nil }
-                                    .font(.system(size: 9)).buttonStyle(HandButtonStyle()).foregroundStyle(Theme.accent)
-                            }
-                        }
-                        Text(selected.compactName).font(.system(size: 13, weight: .medium))
-                            .fixedSize(horizontal: false, vertical: true).help(selected.name).textSelection(.enabled)
-                    }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected.state.color.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected.state.color.opacity(0.18)))
-                }
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { showAllSteps.toggle() }
-                } label: {
-                    HStack {
-                        Text(showAllSteps ? "Ocultar detalle de pasos" : "Ver los \(steps.count) pasos")
-                        Spacer()
-                        Image(systemName: showAllSteps ? "chevron.up" : "chevron.down").font(.system(size: 8))
-                    }.font(.system(size: 10)).contentShape(Rectangle())
-                }.buttonStyle(HandButtonStyle()).foregroundStyle(Theme.secondary)
-                if showAllSteps {
-                    VStack(spacing: 0) {
-                        ForEach(steps) { step in
-                            HStack(alignment: .top, spacing: 11) {
-                                VStack(spacing: 4) {
-                                    ActivityGlyph(state: step.state, size: 12)
-                                    Rectangle().fill(Theme.border).frame(width: 1).frame(minHeight: 14)
-                                }.frame(width: 16)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(step.compactName).font(.system(size: 10, weight: step.state == .running ? .semibold : .regular))
-                                        .foregroundStyle(step.state.isActive ? Theme.primary : Theme.secondary)
-                                        .fixedSize(horizontal: false, vertical: true).help(step.name).textSelection(.enabled)
-                                    Text("PASO \(step.number) · \(step.state.label)")
-                                        .font(.system(size: 7, weight: .medium)).foregroundStyle(Theme.muted)
-                                }.padding(.bottom, 16)
-                                Spacer(minLength: 0)
-                            }
-                        }
-                    }.transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                EmptyState(symbol: "tray", title: "Sin jobs", message: "Esta ejecución terminó sin crear jobs.") { EmptyView() }
             }
-        }.surface()
+        }
+    }
+
+    private func loading(_ text: String) -> some View {
+        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).foregroundStyle(Theme.secondary) }
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct StepRail: View {
-    let steps: [WorkflowStep]
-    let selection: Int?
-    let following: Bool
-    let select: (Int) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// What broke, where, and the log lines that prove it.
+struct FailureCauseView: View {
+    @ObservedObject var store: MonitorStore
+    let record: RunRecord
+    let diagnosis: RunDiagnosis
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                        if index > 0 {
-                            Rectangle().fill(steps[index - 1].state == .success ? Theme.success.opacity(0.6) : Theme.raised)
-                                .frame(width: 13, height: 2).padding(.bottom, 14)
-                        }
-                        Button { select(step.number) } label: {
-                            VStack(spacing: 5) {
-                                ZStack {
-                                    Circle().fill(step.state.color.opacity(step.number == selection ? 0.16 : 0.06))
-                                    if step.state == .queued {
-                                        Circle().stroke(Theme.raised, lineWidth: 1.5)
-                                        Circle().fill(Theme.muted.opacity(0.5)).frame(width: 4, height: 4)
-                                    } else { ActivityGlyph(state: step.state, size: 14) }
-                                }.frame(width: 27, height: 27)
-                                    .overlay(Circle().stroke(step.number == selection ? step.state.color.opacity(0.9) : .clear, lineWidth: 1.3))
-                                Text("\(step.number)").font(.system(size: 7, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(step.number == selection ? Theme.primary : Theme.muted)
-                            }.padding(.vertical, 2)
-                        }.buttonStyle(HandButtonStyle()).id(step.number)
-                            .help("\(step.number). \(step.name) · \(step.state.label)")
-                            .accessibilityLabel("Paso \(step.number), \(step.name), \(step.state.label)")
-                    }
-                }.padding(.horizontal, 2)
-            }.scrollIndicators(.never)
-                .onAppear { if let selection { reader.scrollTo(selection, anchor: .center) } }
-                .onChange(of: selection) { _, number in
-                    guard following, let number else { return }
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader.scrollTo(number, anchor: .center) }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Causa").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(diagnosis.headline).font(.headline).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if let place { Text(place).font(.subheadline).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
+                if let lines = diagnosis.excerpt?.lines, !lines.isEmpty {
+                    Text(lines.joined(separator: "\n")).font(.subheadline.monospaced()).lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.control, in: RoundedRectangle(cornerRadius: Theme.controlRadius)).accessibilityLabel("Extracto del log")
+                } else if diagnosis.cause == .failure {
+                    Text("GitHub ya no conserva el log de este paso o el token no puede leerlo.").foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    if diagnosis.cause == .billing {
+                        Button("Revisar facturación") { store.open(billingURL) }.buttonStyle(ActionButtonStyle(prominent: true))
+                    } else {
+                        Button("Arreglar con Claude") { Task { await store.fixWithClaude(record) } }.buttonStyle(ActionButtonStyle(prominent: true))
+                        CopyButton { await store.copyContext(record) } label: { Text($0 ? "Copiado" : "Copiar") }.buttonStyle(ActionButtonStyle())
+                            .help("Copiar el contexto del fallo").accessibilityHint("Copia el contexto del fallo")
+                    }
+                    if let url = diagnosis.jobURL { Button("Abrir log") { store.open(url) }.buttonStyle(ActionButtonStyle()) }
+                }
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.groupRadius))
+        }
+    }
+
+    private var place: String? {
+        guard let job = diagnosis.jobName else { return nil }
+        var text = diagnosis.stepName.map { "\(job) › \($0)" } ?? job
+        if !diagnosis.otherFailedJobs.isEmpty { text += "\nTambién falló: \(diagnosis.otherFailedJobs.prefix(3).joined(separator: ", "))" }
+        return text
+    }
+}
+
+// MARK: - Jobs
+
+enum JobList: Identifiable {
+    case job(WorkflowJob), skipped([WorkflowJob])
+    var id: Int { if case .job(let job) = self { job.id } else { -1 } }
+
+    /// What needs a look first. Cancelled and skipped jobs share one row at the end.
+    static func items(_ jobs: [WorkflowJob]) -> [JobList] {
+        let skipped = jobs.filter { $0.state == .cancelled || $0.state == .neutral }
+        let rest = JobFocus.ordered(jobs.filter { $0.state != .cancelled && $0.state != .neutral })
+        return rest.map(JobList.job) + (skipped.isEmpty ? [] : [.skipped(skipped)])
+    }
+}
+
+/// A row that unfolds where it is.
+struct DisclosureRow<Icon: View, Label: View, Content: View>: View {
+    let canExpand: Bool
+    let accessibilityLabel: String
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let label: Label
+    @ViewBuilder let content: Content
+    @State private var expanded = false
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if canExpand {
+                Button { expanded.toggle() } label: { header }.buttonStyle(.plain).onHover { hovering = $0 }
+                    .accessibilityLabel(accessibilityLabel).accessibilityValue(expanded ? "Desplegado" : "Contraído")
+            } else {
+                header.accessibilityElement(children: .ignore).accessibilityLabel(accessibilityLabel)
+            }
+            if expanded && canExpand { content.padding(.leading, 40).padding(.trailing, 12).padding(.bottom, 12) }
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 8) {
+            icon.frame(width: 20, height: 17)
+            label.frame(maxWidth: .infinity, alignment: .leading)
+            if canExpand {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).frame(height: 17)
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 8).background(hovering ? Theme.hover : .clear).contentShape(Rectangle())
+    }
+}
+
+struct JobRow: View {
+    let job: WorkflowJob
+    let open: (URL) -> Void
+    private var steps: [WorkflowStep] { (job.steps ?? []).sorted { $0.number < $1.number } }
+    private var current: WorkflowStep? { steps.first { $0.state == .failure } ?? steps.first { $0.state == .running } }
+
+    var body: some View {
+        let steps = steps
+        DisclosureRow(canExpand: !steps.isEmpty, accessibilityLabel: "\(job.name). \(job.state.label). \(status(steps))") {
+            ActivityGlyph(state: job.state)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(job.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Text(status(steps)).font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1).fixedSize()
+                }
+                if job.state == .running || job.state == .failure, let current {
+                    MetaText(current.compactName).help(current.name)
+                    StepSegments(steps: steps)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(steps) { step in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        ActivityGlyph(state: step.state, size: 11)
+                        Text(step.compactName).font(.subheadline).fontWeight(step.number == current?.number ? .semibold : .regular)
+                            .foregroundStyle(step.number == current?.number ? Color.primary : Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true).help(step.name)
+                    }.accessibilityElement(children: .combine)
+                }
+                if let url = job.htmlURL { Button("Abrir job en GitHub") { open(url) }.buttonStyle(ActionButtonStyle()) }
+            }
+        }
+    }
+
+    private func status(_ steps: [WorkflowStep]) -> String {
+        if let current, let position = steps.firstIndex(where: { $0.number == current.number }) {
+            return "\(job.state == .failure ? "Falló en el paso" : "Paso") \(position + 1) de \(steps.count)"
+        }
+        if job.state == .queued { return "En espera" }
+        return steps.isEmpty ? "Sin pasos" : counted(steps.count, "paso", "pasos")
+    }
+}
+
+struct SkippedJobsRow: View {
+    let jobs: [WorkflowJob]
+    var body: some View {
+        let title = counted(jobs.count, "job cancelado u omitido", "jobs cancelados u omitidos")
+        DisclosureRow(canExpand: true, accessibilityLabel: title) { ActivityGlyph(state: .cancelled) } label: {
+            Text(title).foregroundStyle(Theme.secondary)
+        } content: {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(jobs) { Text("\($0.name) · \($0.state.label.lowercased())").font(.subheadline).foregroundStyle(Theme.secondary) }
+            }
         }
     }
 }

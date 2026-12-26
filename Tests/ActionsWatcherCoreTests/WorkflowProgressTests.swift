@@ -33,13 +33,10 @@ final class WorkflowProgressTests: XCTestCase {
         XCTAssertEqual(progress.fraction, 1.0 / 3.0, accuracy: 0.0001)
     }
 
-    func testSelectionSurvivesRefreshAndDefaultsToActionableJobs() {
+    func testActionableJobsComeFirst() {
         let jobs = [job(1, "completed", "success"), job(2, "queued"),
             job(3, "in_progress"), job(4, "completed", "failure")]
-        XCTAssertEqual(JobFocus.preferred(in: jobs)?.id, 4)
-        XCTAssertEqual(JobFocus.preferred(in: jobs, selectedID: 1)?.id, 1)
-        XCTAssertEqual(JobFocus.preferred(in: jobs, selectedID: 999)?.id, 4)
-        XCTAssertNil(JobFocus.preferred(in: []))
+        XCTAssertEqual(JobFocus.ordered(jobs).map(\.id), [4, 3, 2, 1])
     }
 
     func testEqualStatesKeepTheirOriginalOrder() {

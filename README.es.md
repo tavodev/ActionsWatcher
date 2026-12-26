@@ -51,14 +51,27 @@ Cada token granular se limita a un propietario de recursos. Para repositorios pr
 
 La pestaña **Ahora** responde una pregunta: ¿tengo que hacer algo?
 
-- **Necesita tu atención** muestra lo que está roto ahora, con la causa en una línea. **Arreglar con Claude** abre Claude Code. **Ver error** muestra el extracto del log. La × descarta ese intento; si vuelve a fallar, aparece de nuevo.
-- **Te toca** muestra los cambios que te esperan: un PR listo para merge, uno con conflictos o un release listo para desplegar.
-- **En camino** muestra los cambios que avanzan solos y los releases que llegaron a producción en las últimas 6 horas.
-- **En curso** muestra el resto de las ejecuciones activas.
+- **Requiere atención** muestra lo que está roto ahora, con la causa en un máximo de tres líneas. **Arreglar con Claude** abre Claude Code. Haz clic en la fila para ver el extracto del log y los jobs. **Descartar** oculta ese intento; si vuelve a fallar, aparece de nuevo.
+- **Te toca** muestra los cambios que te esperan: un PR listo para merge, uno con conflictos o un release listo para desplegar. **Ocultar** lo quita hasta que avance.
+- **En curso** muestra los cambios que avanzan solos y el resto de las ejecuciones activas.
+- **Recién publicado** muestra los releases que llegaron a producción en las últimas 6 horas.
 
-La pestaña **Historial** conserva la lista completa con búsqueda y filtros. Abre cualquier ejecución para ver su mapa de jobs y su inspector de pasos.
+Después de ocultar algo, **Deshacer** queda visible durante 8 segundos. Más tarde puedes usar **Recuperar** en **Historial**.
 
-El icono de la barra de menús muestra primero los fallos, después los releases que te esperan y al final el trabajo en curso. Ni el trabajo en curso ni un problema de conexión ocultan un fallo.
+La pestaña **Historial** conserva la lista completa con búsqueda y filtros. Abre cualquier ejecución para ver sus jobs y despliega un job para ver sus pasos. Haz clic derecho en una fila para ver más acciones, como copiar su enlace.
+
+El título del panel y el icono de la barra de menús muestran el mismo resumen, por prioridad: fallos, problemas de sesión o conexión, cambios que te esperan y trabajo en curso. De los cambios que te esperan, la barra de menús solo cuenta los releases. Ni el trabajo en curso ni un problema de conexión ocultan un fallo. Si un repositorio no se pudo leer, la app no afirma que todo está bien.
+
+### Atajos de teclado
+
+| Atajo | Acción |
+| --- | --- |
+| `⌘1`, `⌘2` | Mostrar **Ahora** o **Historial** |
+| `⌘F` | Buscar en **Historial** |
+| `⌘R` | Actualizar ahora |
+| `⌘,` | Abrir **Ajustes** |
+| `Esc` | Volver desde una ejecución |
+| `⌘W`, `⌘Q` | Cerrar la ventana o salir |
 
 ### Qué cuenta como fallo
 
@@ -73,7 +86,7 @@ La app deduce el papel de cada workflow por su nombre y su archivo. Un nombre co
 
 ### Arreglar con Claude
 
-El botón abre un enlace `claude-cli://` con el repositorio, el commit, el job, el paso y el extracto del log. **No se envía nada hasta que presionas Enter en Claude.** El texto marca el contenido del log como datos, no como instrucciones. Claude se abre en la copia local donde lo usaste por última vez. Si no la encuentra, elige la carpeta en **Preferencias → Claude Code**. El enlace no cambia de rama. [Enlaces de Claude Code](https://code.claude.com/docs/en/deep-links)
+El botón abre un enlace `claude-cli://` con el repositorio, el commit, el job, el paso y el extracto del log. **No se envía nada hasta que presionas Enter en Claude.** El texto marca el contenido del log como datos, no como instrucciones. Claude se abre en la copia local donde lo usaste por última vez. Si no la encuentra, elige la carpeta en **Ajustes → Claude Code**. El enlace no cambia de rama. [Enlaces de Claude Code](https://code.claude.com/docs/en/deep-links)
 
 ### Notificaciones
 
@@ -85,20 +98,22 @@ La app sigue los workflows de Actions. Si tu workflow termina antes que un despl
 
 ## Datos y credenciales
 
-ActionsWatcher consulta directamente la API de GitHub mediante solicitudes de lectura y funciona sin analítica. Guarda los tokens ingresados manualmente en Keychain y los tokens obtenidos de GitHub CLI solo en memoria. Las preferencias locales incluyen los repositorios seleccionados, el nombre de la cuenta, el modo de conexión, el intervalo, las opciones de notificación y las carpetas locales. `~/Library/Application Support/ActionsWatcher/ledger.json` recuerda qué ejecuciones ya se procesaron, con sus títulos y ramas. Solo tu usuario puede leerlo. Los logs se quedan en memoria. El contexto de un fallo sale de la app únicamente cuando abres Claude o lo copias, y en el texto del aviso si mantienes esa opción activa.
+ActionsWatcher consulta directamente la API de GitHub mediante solicitudes de lectura y funciona sin analítica. Guarda los tokens ingresados manualmente en Keychain y los tokens obtenidos de GitHub CLI solo en memoria. Las preferencias locales incluyen los repositorios seleccionados, el nombre de la cuenta, el modo de conexión, el intervalo, el tema, las opciones de notificación y las carpetas locales. `~/Library/Application Support/ActionsWatcher/ledger.json` recuerda qué ejecuciones ya se procesaron, con sus títulos y ramas. Solo tu usuario puede leerlo. Los logs se quedan en memoria. El contexto de un fallo sale de la app únicamente cuando abres Claude o lo copias, y en el texto del aviso si mantienes esa opción activa.
 
 **Desconectar** elimina el token que guarda la app, su memoria local y la selección de repositorios. Tu sesión de GitHub CLI sigue disponible.
 
 ## Apariencia
 
-| Uso | Color |
-| --- | --- |
-| Fondo | `#010736` |
-| Tarjetas | `#0D1C42` |
-| Superficies elevadas y selección | `#22396F` |
-| Texto principal y acentos | `#FCF1D0` |
+De forma predeterminada, ActionsWatcher sigue la apariencia clara u oscura de tu Mac. Para usar siempre una, elige **Claro** u **Oscuro** en **Ajustes → General → Tema**. También respeta el ajuste **Aumentar contraste** de macOS. Los fondos y los textos usan tonos neutros.
 
-Los resultados conservan colores semánticos de éxito, espera y fallo, acompañados por iconos y etiquetas. Los controles incluyen nombres de accesibilidad y los textos abreviados ofrecen el nombre completo al pasar el cursor.
+| Uso | Claro | Oscuro |
+| --- | --- | --- |
+| Acento | `#22396F` | `#FCF1D0` |
+| Éxito | `#1F7A3A` | `#6FD58A` |
+| Espera | `#8F5400` | `#FFB454` |
+| Fallo | `#BF2C27` | `#FF8078` |
+
+Los colores van acompañados de iconos y etiquetas. Los controles incluyen nombres de accesibilidad y los títulos abreviados ofrecen el texto completo al pasar el cursor.
 
 ## Desarrollo y validación
 
@@ -113,7 +128,7 @@ Las pruebas del núcleo usan respuestas HTTP simuladas. Consulta la guía para c
 ## Estructura
 
 - `Sources/ActionsWatcherCore`: motor de seguimiento, cliente HTTP y reglas.
-- `Sources/ActionsWatcher`: interfaz, barra de menús, preferencias, Keychain y notificaciones.
+- `Sources/ActionsWatcher`: interfaz, barra de menús, ajustes, Keychain y notificaciones.
 - `Tests/ActionsWatcherCoreTests`: pruebas del cliente y comportamiento de monitoreo.
 - `scripts`: compilación, empaquetado, instalación y generación del icono en código.
 - `Resources`: metadatos del bundle de macOS.

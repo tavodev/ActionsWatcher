@@ -22,8 +22,11 @@ public struct MonitorSnapshot: Sendable {
     public var records: [RunRecord] = []
     public var repositoryErrors: [String: String] = [:]
     public var attention: [AttentionItem] = []
+    /// Still broken, but hidden by the owner.
+    public var dismissedFailures: [AttentionItem] = []
     public var diagnoses: [String: RunDiagnosis] = [:]
     public var trains: [ReleaseTrain] = []
+    public var dismissedTrains: [ReleaseTrain] = []
     public var lastUpdated: Date?
     public var nextRetry: Date?
     public var events: [MonitorEvent] = []
@@ -161,6 +164,12 @@ public actor MonitorEngine {
         return snapshot()
     }
 
+    /// Undoes a dismissal.
+    public func restore(_ key: String) -> MonitorSnapshot {
+        ledger.dismissed.removeValue(forKey: key); storage.save(ledger)
+        return snapshot()
+    }
+
     public func reset() { ledger = MonitorLedger(); states = [:]; diagnoses = [:]; storage.delete() }
 
     /// Full diagnosis for the detail view, reusing what the monitor already read.
@@ -293,16 +302,20 @@ public actor MonitorEngine {
         result.connection = connection; result.login = login
         result.records = RunOrdering.sorted(records)
         result.repositoryErrors = states.compactMapValues(\.error)
-        result.attention = AttentionRules.foldBilling(failures, records: records).filter { ledger.dismissed[$0.key] == nil }
+        let open = AttentionRules.foldBilling(failures, records: records)
+        result.attention = open.filter { ledger.dismissed[$0.key] == nil }
+        result.dismissedFailures = open.filter { ledger.dismissed[$0.key] != nil }
         let keys = Set(records.map(\.key))
         diagnoses = diagnoses.filter { keys.contains($0.key) }
         result.diagnoses = diagnoses
-        result.trains = states.sorted { $0.key < $1.key }.flatMap { repository, state in
+        let trains = states.sorted { $0.key < $1.key }.flatMap { repository, state in
             state.defaultBranch.map {
                 ReleaseTrainBuilder.build(repository: repository, pulls: state.pulls, runs: state.runs, workflows: state.workflows,
                     defaultBranch: $0, causes: ledger.causes, now: now)
             } ?? []
-        }.filter { ledger.dismissed[$0.key] == nil }
+        }
+        result.trains = trains.filter { ledger.dismissed[$0.key] == nil }
+        result.dismissedTrains = trains.filter { ledger.dismissed[$0.key] != nil }
         result.lastUpdated = lastUpdated
         result.nextRetry = [rateLimit, softRetry].compactMap { $0 }.filter { $0 > now }.max()
         return result
