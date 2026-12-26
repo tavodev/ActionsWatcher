@@ -19,7 +19,7 @@ struct OnboardingView: View {
                 VStack(spacing: 0) {
                     feature("circle.dotted.circle", "Ve lo que está pasando", "Estado, duración y pasos de cada ejecución.")
                     Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 13)
-                    feature("bell.badge", "Entérate cuando importa", "Avisos de fallos y éxitos, a tu medida.")
+                    feature("bell.badge", "Entérate cuando te toca", "Un aviso si algo falla o si un release te espera.")
                 }.surface()
 
                 VStack(spacing: 12) {
@@ -45,7 +45,7 @@ struct OnboardingView: View {
                             SecureField("Pega tu token de GitHub", text: $token).textFieldStyle(.plain)
                                 .padding(11).background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
                                 .onSubmit { connectToken() }
-                            Text("Permisos: Actions (lectura) y Metadata (lectura), solo en los repositorios que elijas. Se guarda en Keychain.")
+                            Text("Permisos de lectura: Actions, Metadata, Contents, Checks y Pull requests, solo en los repositorios que elijas. Se guarda en Keychain.")
                                 .font(.system(size: 10)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Button("Crear token") {
@@ -69,7 +69,7 @@ struct OnboardingView: View {
                 Button("Explorar una demostración →") { store.enterDemo() }
                     .buttonStyle(HandButtonStyle()).font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity)
             }.padding(.horizontal, 27).padding(.bottom, 22)
-        }.scrollIndicators(.hidden)
+        }.scrollIndicators(.never)
             .onDisappear { token = "" }
     }
 

@@ -20,6 +20,34 @@ enum DemoContent {
         RunRecord(repository: siteRepository, run: WorkflowRun(id: 83, name: "Production", title: "Ship something good", branch: "main", status: "completed", conclusion: "success", date: .now.addingTimeInterval(-2520))),
         RunRecord(repository: appRepository, run: WorkflowRun(id: 127, name: "Build & test", title: "chore: update dependencies", branch: "main", status: "completed", conclusion: "success", date: .now.addingTimeInterval(-5400)))
     ] }
+    private static let failedLog = LogExcerpt(headline: "TestSessions › test_expired_session_is_rejected: assert 200 == 401", lines: [
+        "FAILED tests/test_sessions.py::TestSessions::test_expired_session_is_rejected - assert 200 == 401",
+        "E       assert 200 == 401",
+        "E        +  where 200 = <Response [200]>.status_code"
+    ])
+    static var attention: [AttentionItem] {
+        records.filter { $0.run.state == .failure }.map { AttentionItem(key: $0.key, cause: .failure, record: $0) }
+    }
+    static var diagnoses: [String: RunDiagnosis] {
+        Dictionary(uniqueKeysWithValues: attention.map { ($0.key, RunDiagnosis(cause: .failure, jobName: "Tests shard 2/4",
+            jobURL: $0.record.run.htmlURL, stepName: "Tests shard", excerpt: failedLog, otherFailedJobs: ["Release gate"])) })
+    }
+    static var trains: [ReleaseTrain] {
+        let checks = WorkflowRun(id: 501, name: "CI", title: "Release v2.4.0", branch: "develop", status: "completed", conclusion: "success", date: .now.addingTimeInterval(-900))
+        func pull(_ number: Int, _ title: String, _ head: String) -> PullRequest {
+            PullRequest(number: number, title: title, head: .init(ref: head, sha: "a3f8c21"), base: .init(ref: "main", sha: "b"), repository: siteRepository)
+        }
+        return [
+            ReleaseTrain(repository: siteRepository, pull: pull(212, "Release v2.4.0", "develop"), isRelease: true,
+                stages: [.init(kind: .checks, state: .done, run: checks), .init(kind: .staging, state: .done, run: checks),
+                    .init(kind: .merge, state: .yourTurn), .init(kind: .production, state: .pending)],
+                phase: .readyToMerge, since: .now.addingTimeInterval(-240)),
+            ReleaseTrain(repository: appRepository, pull: pull(87, "feat: your CI, a little closer", "feat/closer"), isRelease: true,
+                stages: [.init(kind: .merge, state: .done), .init(kind: .mainChecks, state: .active, run: records[0].run),
+                    .init(kind: .production, state: .pending)],
+                phase: .validating, since: .now.addingTimeInterval(-132))
+        ]
+    }
     static var jobs: [WorkflowJob] { [
         WorkflowJob(id: 1, name: "Lint & format", status: "completed", conclusion: "success", steps: [
             WorkflowStep(name: "Check out repository", status: "completed", conclusion: "success", number: 1),

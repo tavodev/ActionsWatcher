@@ -115,10 +115,67 @@ final class GitHubClientTests: XCTestCase, @unchecked Sendable {
         }
         let runs = try await makeClient().runs(repository: "owner/repo", tracking: [active])
         XCTAssertEqual(runs.first?.state, .failure)
-        var tracker = CompletionTracker()
-        _ = tracker.update([RunRecord(repository: "owner/repo", run: active)])
-        XCTAssertEqual(tracker.update(runs.map { RunRecord(repository: "owner/repo", run: $0) }).count, 1)
+        var ledger = MonitorLedger()
+        _ = ledger.completions(repository: "owner/repo", runs: [active], now: .now)
+        XCTAssertEqual(ledger.completions(repository: "owner/repo", runs: runs, now: .now).count, 1)
         XCTAssertEqual(requests.count, 7)
+    }
+
+    func testOneFailedActiveQueryKeepsTheMainList() async throws {
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let failed = WorkflowRun(id: 7, name: "CI", title: "New", branch: "main", status: "completed", conclusion: "failure")
+        let list = try encoder.encode(["workflow_runs": [failed]])
+        MockURLProtocol.stub.set { request in
+            let status = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?.first(where: { $0.name == "status" })?.value
+            if status == "requested" { return (502, [:], Data()) }
+            return (200, [:], status == nil ? list : Data("{\"workflow_runs\":[]}".utf8))
+        }
+        let runs = try await makeClient().runs(repository: "owner/repo")
+        XCTAssertEqual(runs.map(\.id), [7])
+    }
+
+    func testLaggingStatusFilterDoesNotReviveAFinishedRun() async throws {
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let date = Date(timeIntervalSince1970: 1_000)
+        let done = WorkflowRun(id: 7, name: "CI", title: "T", branch: "main", status: "completed", conclusion: "success", date: date, updated: date.addingTimeInterval(60))
+        let stale = WorkflowRun(id: 7, name: "CI", title: "T", branch: "main", status: "in_progress", date: date, updated: date.addingTimeInterval(30))
+        let list = try encoder.encode(["workflow_runs": [done]]), active = try encoder.encode(["workflow_runs": [stale]])
+        MockURLProtocol.stub.set { request in
+            let status = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?.first(where: { $0.name == "status" })?.value
+            return (200, [:], status == nil ? list : status == "in_progress" ? active : Data("{\"workflow_runs\":[]}".utf8))
+        }
+        let runs = try await makeClient().runs(repository: "owner/repo")
+        XCTAssertEqual(runs.first?.state, .success)
+    }
+
+    func testRegularCyclesUseOneRequestPerList() async throws {
+        let requests = RequestLog()
+        MockURLProtocol.stub.set { request in requests.append(request); return (200, [:], Data("{\"workflow_runs\":[]}".utf8)) }
+        _ = try await makeClient().runs(repository: "owner/repo", sweep: false)
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testTokenNeverFollowsARedirectToAnotherHost() {
+        var original = URLRequest(url: URL(string: "https://api.github.com/repos/o/r/actions/jobs/1/steps/2/logs")!)
+        original.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        for target in ["https://logs.example.com/file?sig=1", "http://api.github.com/x", "https://api.github.com:8443/x"] {
+            var redirected = URLRequest(url: URL(string: target)!)
+            redirected.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+            XCTAssertNil(RedirectGuard.adjusted(redirected, from: original).value(forHTTPHeaderField: "Authorization"), target)
+        }
+        let renamed = URLRequest(url: URL(string: "https://api.github.com/repositories/1/actions/runs")!)
+        XCTAssertEqual(RedirectGuard.adjusted(renamed, from: original).value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+    }
+
+    func testExpiredLogsAndMissingBranches() async throws {
+        MockURLProtocol.stub.set { request in (request.url!.path.contains("/git/ref/tags/") ? 200 : request.url!.path.contains("logs") ? 410 : 404, [:], Data()) }
+        let log = try await makeClient().stepLog(repository: "owner/repo", jobID: 1, step: 2)
+        XCTAssertNil(log)
+        let tag = try await makeClient().refExists(repository: "owner/repo", name: "v1.0")
+        XCTAssertTrue(tag, "A failed run on a tag must stay visible")
+        MockURLProtocol.stub.set { _ in (404, [:], Data()) }
+        let branch = try await makeClient().refExists(repository: "owner/repo", name: "fix/gone")
+        XCTAssertFalse(branch)
     }
 
     private func makeClient() -> GitHubClient {

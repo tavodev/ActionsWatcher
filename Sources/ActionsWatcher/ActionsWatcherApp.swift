@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             return
         }
         UNUserNotificationCenter.current().delegate = self
+        Notifier.registerActions()
+        installEditMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
@@ -42,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.delegate = self
         popover.contentSize = NSSize(width: 460, height: 670)
         popover.contentViewController = NSHostingController(rootView: RootView(store: store))
-        store.objectWillChange.sink { [weak self] _ in
+        store.objectWillChange.debounce(for: .milliseconds(50), scheduler: RunLoop.main).sink { [weak self] _ in
             Task { @MainActor in self?.updateStatusItem() }
         }.store(in: &subscriptions)
         updateStatusItem()
@@ -51,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             Task { @MainActor in self?.store.setSuspended(true) }
         }
         wakeObserver = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.store.setSuspended(false); await self?.store.refresh() }
+            Task { @MainActor in self?.store.setSuspended(false); await self?.store.refresh(force: true) }
         }
         if store.isDemo { showPopover() }
         else {
@@ -80,28 +82,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     @objc private func showFromMenu() { showPopover() }
 
-    private func showPopover() {
+    /// Without a menu, macOS does not deliver paste, copy or select all to the text fields.
+    private func installEditMenu() {
+        let edit = NSMenu(title: "Edición")
+        edit.addItem(withTitle: "Deshacer", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let item = NSMenuItem(); item.submenu = edit
+        let menu = NSMenu(); menu.addItem(NSMenuItem()); menu.addItem(item)
+        NSApplication.shared.mainMenu = menu
+    }
+
+    private func showPopover(keepingRun: Bool = false) {
         guard let button = statusItem?.button else { return }
         NSApplication.shared.activate(ignoringOtherApps: true)
+        // Always open on what matters now, not on the last run someone looked at.
+        if !popover.isShown, !keepingRun, store.isConnected {
+            store.closeRun(); store.tab = .now
+            if !store.selectedRepositories.isEmpty { store.screen = .dashboard }
+        }
         store.isPanelVisible = true
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
-        Task { await store.refresh(); await store.updateNotificationStatus() }
+        Task { await store.refresh(force: true); await store.updateNotificationStatus() }
     }
 
     func popoverDidClose(_ notification: Notification) { store.isPanelVisible = false }
 
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
-        let hasError = store.errorMessage != nil || !store.repositoryErrors.isEmpty
-        let symbol = hasError ? "exclamationmark.circle" : store.isConnected ? store.summary.symbol : "arrow.triangle.branch"
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "ActionsWatcher")
+        // What needs the owner decides the icon. Running work and sync trouble never hide it.
+        let urgent = store.urgentCount, turns = store.turns.filter(\.isRelease).count, active = store.activeCount
+        let symbol: String, count: Int
+        if !store.isConnected { (symbol, count) = ("arrow.triangle.branch", 0) }
+        else if urgent > 0 { (symbol, count) = ("xmark.circle.fill", urgent) }
+        else if store.needsSignIn { (symbol, count) = ("person.crop.circle.badge.exclamationmark", 0) }
+        else if turns > 0 { (symbol, count) = ("arrow.up.circle.fill", turns) }
+        else if store.hasSyncTrouble { (symbol, count) = ("exclamationmark.circle", 0) }
+        else { (symbol, count) = (store.summary.symbol, active) }
+        var details: [String] = []
+        if urgent > 0 { details.append("\(urgent) \(urgent == 1 ? "fallo" : "fallos") por atender") }
+        if turns > 0 { details.append("\(turns) \(turns == 1 ? "release espera" : "releases esperan") por ti") }
+        if active > 0 { details.append("\(active) en curso") }
+        if store.hasSyncTrouble { details.append("sincronización pendiente") }
+        if details.isEmpty { details.append(store.isConnected ? "nada pendiente" : "conectar GitHub") }
+        let description = "ActionsWatcher: " + details.joined(separator: ", ")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
         image?.isTemplate = true
         button.image = image
         button.imagePosition = .imageLeading
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        button.title = store.activeCount > 0 ? " \(store.activeCount)" : ""
-        button.toolTip = hasError ? "ActionsWatcher · Sincronización pendiente" : "ActionsWatcher · \(store.isConnected ? store.summary.label : "Conectar GitHub")"
+        button.title = (count > 0 ? " \(count)" : "") + ((urgent > 0 || turns > 0) && active > 0 ? " ⋯" : "")
+        button.toolTip = description
+        button.setAccessibilityLabel(description)
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -109,9 +144,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse) async {
-        guard let rawURL = response.notification.request.content.userInfo["url"] as? String,
-              let url = URL(string: rawURL) else { return }
-        await MainActor.run { openGitHub(url) }
+        let info = response.notification.request.content.userInfo
+        let key = info["key"] as? String, url = (info["url"] as? String).flatMap(URL.init(string:))
+        let action = response.actionIdentifier
+        await MainActor.run { handleNotification(action: action, key: key, url: url) }
+    }
+
+    private func handleNotification(action: String, key: String?, url: URL?) {
+        switch action {
+        case UNNotificationDismissActionIdentifier: return
+        case Notifier.Action.github: if let url { openGitHub(url) }
+        case Notifier.Action.claude:
+            if let key, let record = store.record(forKey: key) { Task { await store.fixWithClaude(record) } }
+            else if let url { openGitHub(url) }
+        default:
+            if let key {
+                if store.open(key: key) { showPopover(keepingRun: true) } else if let url { openGitHub(url) }
+            } else if let url { openGitHub(url) } else { showPopover() }
+        }
     }
 
     private func renderPreviews(to directory: URL) {
@@ -126,6 +176,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
                     try render(RootView(store: store), to: directory.appendingPathComponent("\(name).png"))
                 }
             }
+            store.enterDemo()
+            store.tab = .history
+            try render(RootView(store: store), to: directory.appendingPathComponent("history.png"))
+            store.showCalmDemo(); store.tab = .now
+            try render(RootView(store: store), to: directory.appendingPathComponent("calm.png"))
             store.enterDemo()
             store.selectedRun = store.records.first
             store.jobs = DemoContent.jobs

@@ -4,7 +4,7 @@
 
 Una app nativa de macOS para seguir GitHub Actions desde la barra de menús. SwiftUI + AppKit, sin dependencias externas ni servicios intermediarios.
 
-Consulta las ejecuciones, explora sus jobs y pasos, y recibe avisos al terminar sin mantener abierta la web de GitHub.
+Sigue cada cambio desde el PR hasta producción y guarda silencio hasta que algo falla o te toca actuar. Cuando una ejecución falla, muestra el error del log y puede abrir Claude Code en tu copia local con el contexto ya escrito.
 
 ## Compilar y abrir
 
@@ -22,56 +22,72 @@ Para explorar datos ficticios sin conectar GitHub, cierra cualquier instancia ab
 ./scripts/run.sh --demo
 ```
 
-El script deja la app en `build/ActionsWatcher.app` para que puedas volver a abrirla con un doble clic. Aparece en la barra de menús. El binario se compila para la arquitectura del Mac actual y se firma ad hoc para uso local.
+El script deja la app en `build/ActionsWatcher.app` y reemplaza la copia que esté abierta. Aparece en la barra de menús. El binario se compila para la arquitectura del Mac actual y se firma ad hoc para uso local.
+
+Para el uso diario, instala una copia firmada en `~/Applications`.
+
+```sh
+security find-identity -v -p codesigning   # copia el hash de tu propia identidad
+echo HASH_DE_TU_IDENTIDAD > .signing-identity   # Git no lo sigue
+./scripts/install.sh
+```
+
+Vuelve a ejecutar `./scripts/install.sh` para actualizar. Con una identidad estable, macOS conserva el permiso de notificaciones y el acceso a Keychain entre versiones. Sin `.signing-identity`, el script firma ad hoc.
 
 ## Conectar GitHub
 
-Puedes usar una sesión existente de GitHub CLI con el botón **Usar mi sesión de GitHub CLI**. La app busca `gh` en las rutas habituales de Homebrew y mantiene su token en memoria durante la sesión. Puedes iniciar sesión con `gh auth login --hostname github.com` o usar un token personal.
+Puedes usar una sesión existente de GitHub CLI con el botón **Usar mi sesión de GitHub CLI**. La app busca `gh` en las rutas habituales de Homebrew y mantiene su token en memoria durante la sesión. Recuerda con qué cuenta te conectaste y la sigue usando aunque ejecutes `gh auth switch`. Puedes iniciar sesión con `gh auth login --hostname github.com` o usar un token personal.
 
 Para conectar con un token personal de acceso granular, sigue estos pasos.
 
 1. Abre **Conectar con un token personal → Crear token**.
 2. Selecciona un propietario de recursos y los repositorios que quieres monitorear.
-3. Asigna acceso de lectura a **Actions**. GitHub incluye acceso de lectura a **Metadata** en estos tokens.
+3. Asigna acceso de lectura a **Actions**, **Checks**, **Contents** y **Pull requests**. GitHub incluye acceso de lectura a **Metadata** en estos tokens. Solo **Actions** es obligatorio. Sin los demás, la app no reconoce tiempos agotados ni bloqueos por pagos, no comprueba ramas eliminadas y no sigue los PR.
 4. Pega el token en la app, pulsa **Conectar** y elige los repositorios que quieras seguir.
 
 Cada token granular se limita a un propietario de recursos. Para repositorios privados de una organización, GitHub puede solicitar autenticación SSO al crear el token y la organización puede exigir su aprobación. La app se conecta a `github.com`. [Tokens personales de GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Autorización SSO](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
 
 ## Uso diario
 
-1. Selecciona hasta 10 repositorios desde **Repositorios**, en el pie del panel. Puedes buscarlos o añadirlos como `propietario/repositorio` o mediante una URL de GitHub.
-2. Consulta las ejecuciones activas y recientes. Usa los filtros o la búsqueda; las celdas del gráfico de actividad también abren su ejecución.
-3. Abre una ejecución para ver el anillo de progreso y el mapa de jobs. Las tarjetas muestran su estado y sus pasos terminados; **Ver los N jobs** despliega los restantes.
-4. Selecciona una tarjeta para ir al inspector del job. Pulsa un nodo de la línea de pasos para explorar ese paso, o **Seguir actual** para volver al seguimiento del paso actual. **Ver los N pasos** muestra el detalle completo.
-5. Ajusta el intervalo, las notificaciones y el inicio con macOS desde **Preferencias**. Usa el botón de actualización del encabezado para solicitar una consulta, respetando la espera vigente si GitHub ha limitado las solicitudes.
+La pestaña **Ahora** responde una pregunta: ¿tengo que hacer algo?
 
-El anillo representa jobs terminados sobre jobs publicados por GitHub, incluidos los fallidos, cancelados y omitidos. Las barras representan pasos de cada job. Estos gráficos no estiman el tiempo restante ni representan dependencias entre jobs.
+- **Necesita tu atención** muestra lo que está roto ahora, con la causa en una línea. **Arreglar con Claude** abre Claude Code. **Ver error** muestra el extracto del log. La × descarta ese intento; si vuelve a fallar, aparece de nuevo.
+- **Te toca** muestra los cambios que te esperan: un PR listo para merge, uno con conflictos o un release listo para desplegar.
+- **En camino** muestra los cambios que avanzan solos y los releases que llegaron a producción en las últimas 6 horas.
+- **En curso** muestra el resto de las ejecuciones activas.
 
-## Qué incluye
+La pestaña **Historial** conserva la lista completa con búsqueda y filtros. Abre cualquier ejecución para ver su mapa de jobs y su inspector de pasos.
 
-- Icono de estado y número de ejecuciones activas en la barra de menús. Clic derecho para abrir o salir.
-- Hasta 10 repositorios seleccionados, con búsqueda y adición por nombre o URL. La lista de repositorios tiene paginación.
-- Ejecuciones recientes y activas, con workflow, rama, commit, duración e intento. Las ejecuciones activas se consultan también por separado para encontrar builds antiguos que siguen corriendo.
-- Filtros de todas, activas y fallidas; búsqueda por repositorio, rama, workflow o título.
-- Detalle de la ejecución con un anillo de jobs terminados, un mapa de tarjetas seleccionables y un inspector de pasos. Los jobs fallidos aparecen primero y puedes volver al mapa desde cualquier job.
-- Línea interactiva de pasos, con nombres completos disponibles al pasar el cursor y detalle desplegable. Los hashes de acciones se abrevian en pantalla.
-- Indicadores animados de actividad, transiciones de progreso y un gráfico de las ejecuciones recientes. Las animaciones respetan **Reducir movimiento** y se pausan al cerrar el panel.
-- Cursor de mano sobre tarjetas, filtros, pasos y controles seleccionables. Los campos de entrada mantienen el cursor de texto y los controles deshabilitados no muestran la mano.
-- Actualización de los jobs mientras su ejecución está abierta y paginación para matrices grandes.
-- Notificaciones de fallos y, opcionalmente, éxitos. Actívalas en **Preferencias → Activar notificaciones en macOS**. Solo se notifican transiciones de activo a terminado observadas durante esta sesión; no se notifican ejecuciones históricas al arrancar. Pulsa una notificación para abrir la ejecución en GitHub.
-- Actualización cada 15, 30, 60 o 120 segundos, consultas condicionales con ETag y concurrencia limitada. La app respeta la espera indicada por GitHub, aumenta el intervalo si fallan todos los repositorios y marca como desactualizados los datos afectados.
-- Inicio con macOS, configurable desde Preferencias. Para uso permanente mueve la app a Aplicaciones antes de activar esta opción; macOS puede pedir autorizarla en Ítems de inicio.
-- Modo de demostración explícitamente identificado, sin acceder a GitHub.
+El icono de la barra de menús muestra primero los fallos, después los releases que te esperan y al final el trabajo en curso. Ni el trabajo en curso ni un problema de conexión ocultan un fallo.
 
-El indicador prioriza ejecuciones activas. Cuando terminan, resume el último resultado conocido de cada combinación de repositorio, workflow y rama en las ejecuciones consultadas; un fallo antiguo de la misma combinación deja de dominar cuando hay una ejecución nueva satisfactoria.
+### Qué cuenta como fallo
 
-La app sigue los workflows de Actions. Si tu workflow termina antes que un despliegue en otro proveedor, el estado del despliegue externo no está incluido. El detalle muestra jobs y pasos; los logs completos se abren en GitHub.
+- Cuenta el último resultado de cada workflow y rama. Las ejecuciones canceladas u omitidas no ocultan un fallo anterior.
+- Una ejecución que GitHub detuvo por superar su tiempo máximo cuenta como fallo, aunque GitHub la marque como cancelada.
+- Se ignoran los fallos de ramas eliminadas o PR cerrados. Los despliegues fallidos no caducan.
+- Si GitHub bloquea Actions por pagos o por el límite de gasto, verás un solo aviso y no uno por ejecución.
+
+### Seguimiento de releases
+
+La app deduce el papel de cada workflow por su nombre y su archivo. Un nombre con `deploy` y `staging`, `preview` o `dev` es staging. Un nombre con `deploy` y `prod`, o solo `deploy`, es producción. Los demás son validaciones. Las ejecuciones se enlazan con el PR mediante su último commit y el commit del merge, sin configurar nada. Los PR hacia la rama principal se tratan como releases.
+
+### Arreglar con Claude
+
+El botón abre un enlace `claude-cli://` con el repositorio, el commit, el job, el paso y el extracto del log. **No se envía nada hasta que presionas Enter en Claude.** El texto marca el contenido del log como datos, no como instrucciones. Claude se abre en la copia local donde lo usaste por última vez. Si no la encuentra, elige la carpeta en **Preferencias → Claude Code**. El enlace no cambia de rama. [Enlaces de Claude Code](https://code.claude.com/docs/en/deep-links)
+
+### Notificaciones
+
+De forma predeterminada recibes un aviso cuando algo falla o se queda colgado, cuando un release te espera y cuando llega a producción. Los éxitos son silenciosos. También se avisan las ejecuciones que terminan entre dos consultas, durante la suspensión o con la app cerrada; si son más de tres a la vez, se agrupan. La primera vez que añades un repositorio, su historial no genera avisos.
+
+La app consulta cada 15, 30, 60 o 120 segundos, y al menos cada 10 mientras algo está en curso. Si falla la red, reintenta sola.
+
+La app sigue los workflows de Actions. Si tu workflow termina antes que un despliegue en otro proveedor, el estado del despliegue externo no está incluido.
 
 ## Datos y credenciales
 
-ActionsWatcher consulta directamente la API de GitHub mediante solicitudes de lectura y funciona sin analítica. Guarda los tokens ingresados manualmente en Keychain y los tokens obtenidos de GitHub CLI solo en memoria. Las preferencias locales incluyen los repositorios seleccionados, el modo de conexión, el intervalo y las opciones de notificación.
+ActionsWatcher consulta directamente la API de GitHub mediante solicitudes de lectura y funciona sin analítica. Guarda los tokens ingresados manualmente en Keychain y los tokens obtenidos de GitHub CLI solo en memoria. Las preferencias locales incluyen los repositorios seleccionados, el nombre de la cuenta, el modo de conexión, el intervalo, las opciones de notificación y las carpetas locales. `~/Library/Application Support/ActionsWatcher/ledger.json` recuerda qué ejecuciones ya se procesaron, con sus títulos y ramas. Solo tu usuario puede leerlo. Los logs se quedan en memoria. El contexto de un fallo sale de la app únicamente cuando abres Claude o lo copias, y en el texto del aviso si mantienes esa opción activa.
 
-**Desconectar** elimina el token que guarda la app y la selección de repositorios. Tu sesión de GitHub CLI sigue disponible.
+**Desconectar** elimina el token que guarda la app, su memoria local y la selección de repositorios. Tu sesión de GitHub CLI sigue disponible.
 
 ## Apariencia
 
@@ -96,10 +112,10 @@ Las pruebas del núcleo usan respuestas HTTP simuladas. Consulta la guía para c
 
 ## Estructura
 
-- `Sources/ActionsWatcherCore`: modelos, cliente HTTP y reglas de seguimiento.
+- `Sources/ActionsWatcherCore`: motor de seguimiento, cliente HTTP y reglas.
 - `Sources/ActionsWatcher`: interfaz, barra de menús, preferencias, Keychain y notificaciones.
 - `Tests/ActionsWatcherCoreTests`: pruebas del cliente y comportamiento de monitoreo.
-- `scripts`: compilación, empaquetado y generación del icono en código.
+- `scripts`: compilación, empaquetado, instalación y generación del icono en código.
 - `Resources`: metadatos del bundle de macOS.
 - `docs`: notas de desarrollo y validación.
 

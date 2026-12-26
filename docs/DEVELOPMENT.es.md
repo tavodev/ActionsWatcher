@@ -17,7 +17,7 @@ open build/ActionsWatcher.app
 
 `scripts/swift-local.sh` mantiene las cachés y la configuración de SwiftPM en `.build/`. Desactiva el sandbox adicional de SwiftPM para permitir ejecutar el compilador en entornos que ya imponen su propio sandbox. No configura el sandbox de la app.
 
-Los directorios `.build/`, `.swiftpm/`, `build/` y `artifacts/` se excluyen de Git. El empaquetado usa la arquitectura del Mac que compila y firma ad hoc por defecto. La variable `SIGN_IDENTITY` permite elegir otra identidad para la firma. La distribución de un binario con Developer ID requiere configurar Hardened Runtime, un sello de tiempo seguro y la notarización según la guía de Apple. [Notarización de software para macOS](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+Los directorios `.build/`, `.swiftpm/`, `build/` y `artifacts/` se excluyen de Git. El empaquetado usa la arquitectura del Mac que compila y firma ad hoc por defecto. La variable `SIGN_IDENTITY` permite elegir otra identidad para la firma. `install.sh` también la lee del archivo `.signing-identity`, que Git no sigue, verifica la firma y reemplaza la copia de `~/Applications`. La distribución de un binario con Developer ID requiere configurar Hardened Runtime, un sello de tiempo seguro y la notarización según la guía de Apple. [Notarización de software para macOS](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copias del proyecto. [Licencia MIT](../LICENSE)
 
@@ -26,17 +26,31 @@ Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copia
 | Componente | Responsabilidad |
 | --- | --- |
 | `ActionsWatcherApp.swift` | Ciclo de vida, `NSStatusItem`, popover, notificaciones y renders nativos. |
-| `MonitorStore.swift` | Estado de la interfaz, sesión, repositorios, consultas periódicas y avisos de finalización. |
+| `MonitorEngine.swift` | Sesión, ciclo de consultas, reintentos, investigación de fallos y eventos. |
+| `MonitorLedger.swift` | Memoria persistente de ejecuciones procesadas, fallos abiertos y descartes. |
+| `Attention.swift` | Reglas que deciden qué es un fallo abierto. |
+| `ReleaseTrain.swift` | Etapas de un cambio desde el PR hasta producción. |
+| `RunDiagnosis.swift`, `LogExcerpt.swift` | Causa de un fallo y extracto de su log. |
+| `ClaudeHandoff.swift` | Texto y enlace para Claude Code. |
+| `MonitorStore.swift` | Estado de la interfaz, preferencias, temporizador de consultas y cambios de red. |
+| `Notifier.swift` | Notificaciones de macOS y sus acciones. |
+| `InboxViews.swift` | Tarjetas de fallos y releases, y detalle del fallo. |
 | `Credentials.swift` | Lectura de la sesión de GitHub CLI y almacenamiento de tokens personales en Keychain. |
 | `GitHubClient.swift` | Consultas GET a GitHub, caché ETag en memoria, paginación y límites de solicitudes. |
-| `Models.swift` | Estados, validación de repositorios, ordenación y seguimiento de transiciones de finalización. |
+| `Models.swift` | Estados, papel de cada workflow, validación de repositorios y ordenación. |
 | `WorkflowProgress.swift` | Conteo de progreso, prioridad de jobs y abreviación de hashes para la interfaz. |
 | `ProgressVisuals.swift` | Anillo, tarjetas de jobs, barras de pasos e indicadores de actividad. |
 | `RunDetailView.swift` | Mapa de jobs e inspector interactivo de pasos. |
 | `HandCursor.swift` | Cursor de mano para controles habilitados, con compatibilidad para macOS 14. |
 | `Theme.swift` | Paleta, estilos compartidos y presentación de estados. |
 
-El cliente HTTP es un actor y el estado de la interfaz está aislado al actor principal. Se consultan hasta tres repositorios a la vez. Cada repositorio aporta sus 20 ejecuciones recientes y las ejecuciones activas; las activas se consultan con paginación. Si una ejecución antes activa desaparece de esas listas, se consulta por ID para recuperar su resultado final.
+El motor y el cliente HTTP son actores, y el estado de la interfaz está aislado al actor principal. El motor devuelve una instantánea por ciclo con el estado que se muestra y los eventos que se anuncian. La interfaz no toma decisiones de seguimiento.
+
+Se consultan hasta tres repositorios a la vez. Cada uno aporta sus 100 ejecuciones más recientes y los 40 PR actualizados más recientemente. Cada diez ciclos se buscan también ejecuciones activas más antiguas y se actualizan la lista de workflows, la rama principal y los fallos sin resolver que salieron de la lista. Las respuestas sin cambios devuelven 304 y reutilizan el valor ya decodificado.
+
+Un ciclo fallido se reintenta a los 30 segundos con el intervalo predeterminado, y la espera se duplica hasta 5 minutos. La actualización manual, el regreso de la suspensión y la recuperación de la red omiten esa espera, pero nunca un límite de GitHub. Un 401 vuelve a leer el token una vez antes de pedirle algo al usuario. La app nunca detiene `gh auth token` antes de tiempo, porque interrumpir una renovación puede perder la sesión guardada.
+
+Los logs salen del endpoint por paso, que redirige a un almacenamiento temporal en otro host. `RedirectGuard` elimina el token de cualquier redirección que salga del origen de la API. Si `LogExcerpt` no reconoce una causa, muestra las últimas líneas y no la inventa. Para admitir otra herramienta, añade una regla y una prueba con una muestra de su salida.
 
 Los jobs se consultan por intento, con paginación, cuando se abre una ejecución y cuando esa ejecución se actualiza. El mapa agrupa estados y prioriza fallos, actividad y espera; no infiere un grafo de dependencias.
 
@@ -46,7 +60,7 @@ Las animaciones de actividad usan `TimelineView`. La visibilidad del popover con
 
 El nombre de producto, ejecutable y paquete es **ActionsWatcher**. Se conserva el identificador interno `dev.tavodev.actions-bar` en `Info.plist` y en el servicio de Keychain para mantener el acceso a preferencias y credenciales de la app anterior. Cambiar estos identificadores requiere planificar una migración de datos.
 
-Las preferencias guardan repositorios seleccionados, modo de conexión, intervalo y opciones de notificación. Los tokens personales se almacenan en Keychain; los obtenidos de GitHub CLI y la caché de respuestas se conservan en memoria. Desconectar no cierra la sesión de `gh`.
+Las preferencias guardan repositorios seleccionados, nombre de la cuenta, modo de conexión, intervalo, opciones de notificación y carpetas locales. La memoria del motor es un archivo JSON con permisos `0600` en `~/Library/Application Support/ActionsWatcher/`. Nunca contiene logs ni tokens. Los tokens personales se almacenan en Keychain; los obtenidos de GitHub CLI y la caché de respuestas se conservan en memoria. Desconectar no cierra la sesión de `gh`.
 
 ## Validación
 
@@ -66,7 +80,7 @@ Con el bundle compilado y una sesión gráfica de macOS activa, puedes generar c
 build/ActionsWatcher.app/Contents/MacOS/ActionsWatcher --preview artifacts/previews
 ```
 
-Revisa `dashboard.png`, `detail.png`, `job-inspector.png`, `detail-failure.png`, `detail-waiting.png`, `repositories.png`, `settings.png` y `onboarding.png`. El render usa AppKit para incluir los controles nativos. Requiere acceso a los servicios gráficos de macOS; un sandbox puede bloquear ese acceso aunque la compilación funcione.
+Revisa `dashboard.png`, `history.png`, `calm.png`, `detail.png`, `job-inspector.png`, `detail-failure.png`, `detail-waiting.png`, `repositories.png`, `settings.png` y `onboarding.png`. El render usa AppKit para incluir los controles nativos. Requiere acceso a los servicios gráficos de macOS; un sandbox puede bloquear ese acceso aunque la compilación funcione.
 
 El mismo comando genera tres pares de imágenes del indicador de actividad. Puedes comparar los pares con Python 3.
 

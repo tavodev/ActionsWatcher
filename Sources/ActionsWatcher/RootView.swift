@@ -57,21 +57,26 @@ struct RootView: View {
             }
             if store.isConnected {
                 if store.isRefreshing { ProgressView().controlSize(.small).frame(width: 29, height: 29) }
-                else { IconButton(symbol: "arrow.clockwise", label: "Actualizar ahora") { Task { await store.refresh() } } }
+                else { IconButton(symbol: "arrow.clockwise", label: "Actualizar ahora") { Task { await store.refresh(force: true) } } }
             }
         }.padding(.horizontal, 22).padding(.vertical, 17)
     }
 
     private var footer: some View {
         HStack(spacing: 7) {
-            Circle().fill(store.errorMessage != nil || !store.repositoryErrors.isEmpty ? Theme.warning :
+            Circle().fill(store.hasSyncTrouble ? Theme.warning :
                 (store.isConnected ? Theme.success : Theme.muted)).frame(width: 5, height: 5)
             if store.isDemo {
                 Button("Datos de ejemplo · Conectar mi cuenta") { store.exitDemo() }
                     .buttonStyle(HandButtonStyle()).font(.system(size: 10)).foregroundStyle(Theme.secondary)
+            } else if store.hasSyncTrouble, let retry = store.nextRetry {
+                LiveClock { now in
+                    Text("Reintento \(retry > now ? "en \(Int(retry.timeIntervalSince(now).rounded(.up))) s" : "en breve")")
+                        .font(.system(size: 10)).foregroundStyle(Theme.warning).monospacedDigit()
+                }
             } else if let updated = store.lastUpdated {
-                TimelineView(.periodic(from: .now, by: 5)) { context in
-                    Text(store.repositoryErrors.isEmpty ? "Actualizado \(relativeAge(updated, now: context.date))" : "Datos desactualizados")
+                LiveClock(every: 5) { now in
+                    Text(store.repositoryErrors.isEmpty ? "Actualizado \(relativeAge(updated, now: now))" : "Datos desactualizados")
                         .font(.system(size: 10)).foregroundStyle(Theme.secondary)
                 }
             } else { Text(store.isConnected ? "Listo para monitorear" : "Hecho para tu flujo.").font(.system(size: 10)).foregroundStyle(Theme.muted) }
@@ -87,14 +92,6 @@ struct RootView: View {
     private func navigate(_ screen: AppScreen) {
         store.closeRun(); store.errorMessage = nil; store.screen = screen
     }
-}
-
-private func relativeAge(_ date: Date, now: Date) -> String {
-    let seconds = max(0, Int(now.timeIntervalSince(date)))
-    if seconds < 10 { return "ahora" }
-    if seconds < 60 { return "hace \(seconds) s" }
-    if seconds < 3600 { return "hace \(seconds / 60) min" }
-    return "hace \(seconds / 3600) h"
 }
 
 struct PageHeading: View {
