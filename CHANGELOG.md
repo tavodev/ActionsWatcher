@@ -4,7 +4,22 @@
 
 ## Unreleased
 
-First local version of **ActionsWatcher**, version `1.0.0` (build `2`).
+### Version `2.0.0` (build `3`)
+
+- Follow each change from pull request to production, with a notification when it is your turn to merge or deploy.
+- New **Ahora** tab with only what needs action. The full list moved to **Historial**.
+- Show the failing job, step, and log excerpt, and open Claude Code with that context.
+- Detect runs that exceeded their time limit and Actions billing blocks.
+- Ignore failures on deleted branches and closed pull requests. Active, canceled, and skipped runs no longer hide a failure.
+- Report runs that finish between checks, during sleep, or while the app is closed.
+- Start and recover without a network connection, keep the connected `gh` account, and reread an expired token.
+- Successful runs are silent by default. The previous success setting is not carried over.
+- `scripts/install.sh` signs with a stable identity and installs in `~/Applications`.
+- Fix paste and select all in text fields, incorrect durations for old runs, and CPU use with the panel closed.
+
+### Version `1.0.0` (build `2`)
+
+First local version of **ActionsWatcher**.
 
 - Native menu bar app for macOS 14 and later, built with SwiftUI and AppKit.
 - Connect with GitHub CLI or a personal access token stored in Keychain.

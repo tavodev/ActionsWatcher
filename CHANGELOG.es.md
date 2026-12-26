@@ -4,7 +4,22 @@
 
 ## Sin publicar
 
-Primera versión local de **ActionsWatcher**, con versión de producto `1.0.0` y build `2`.
+### Versión `2.0.0` (build `3`)
+
+- Seguimiento de cada cambio desde el PR hasta producción, con un aviso cuando te toca hacer merge o desplegar.
+- Nueva pestaña **Ahora** solo con lo que requiere acción. La lista completa pasó a **Historial**.
+- Job, paso y extracto del log de cada fallo, y apertura de Claude Code con ese contexto.
+- Detección de ejecuciones que superaron su tiempo máximo y de bloqueos de Actions por pagos.
+- Se ignoran los fallos de ramas eliminadas y PR cerrados. Las ejecuciones activas, canceladas u omitidas ya no ocultan un fallo.
+- Avisos de ejecuciones que terminan entre consultas, durante la suspensión o con la app cerrada.
+- Inicio y recuperación sin red, cuenta de `gh` fija y nueva lectura del token si caduca.
+- Éxitos silenciosos de forma predeterminada. El ajuste anterior de éxitos no se conserva.
+- `scripts/install.sh` firma con una identidad estable e instala en `~/Applications`.
+- Corrección de pegar y seleccionar todo en los campos de texto, de las duraciones erróneas en ejecuciones antiguas y del consumo de CPU con el panel cerrado.
+
+### Versión `1.0.0` (build `2`)
+
+Primera versión local de **ActionsWatcher**.
 
 - App nativa de barra de menús para macOS 14 o posterior, implementada con SwiftUI y AppKit.
 - Conexión mediante GitHub CLI o token personal almacenado en Keychain.

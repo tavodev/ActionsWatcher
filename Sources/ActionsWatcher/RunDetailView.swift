@@ -33,6 +33,14 @@ struct RunDetailView: View {
                             copied = true
                         }.disabled(store.isDemo)
                     }.id("run-top")
+                    if let diagnosis = store.diagnoses[record.key], diagnosis.cause != .cancelled {
+                        FailureDetail(store: store, record: record, diagnosis: diagnosis)
+                    } else if store.diagnosisLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Buscando la causa en el log…").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                        }
+                    }
                     overview
 
                     if let error = store.jobsError {
@@ -43,8 +51,12 @@ struct RunDetailView: View {
                     if store.jobsLoading && store.jobs.isEmpty {
                         loadingMap
                     } else if store.jobs.isEmpty {
-                        EmptyState(symbol: "clock", title: "Esperando al primer runner",
-                            message: "El mapa aparecerá cuando GitHub publique los jobs de esta ejecución.") { EmptyView() }
+                        if record.run.state.isActive {
+                            EmptyState(symbol: "clock", title: "Esperando al primer runner",
+                                message: "El mapa aparecerá cuando GitHub publique los jobs de esta ejecución.") { EmptyView() }
+                        } else {
+                            EmptyState(symbol: "tray", title: "Sin jobs", message: "Esta ejecución terminó sin crear jobs.") { EmptyView() }
+                        }
                     } else {
                         HStack {
                             SectionLabel(title: "MAPA DE JOBS", trailing: "\(store.jobs.count) jobs")
@@ -97,7 +109,7 @@ struct RunDetailView: View {
                         Label("Abrir ejecución en GitHub", systemImage: "arrow.up.right")
                     }.buttonStyle(AccentButton()).disabled(store.isDemo)
                 }.padding(22)
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.never)
         }
     }
 
@@ -109,8 +121,8 @@ struct RunDetailView: View {
                     HStack {
                         StatePill(state: record.run.state)
                         Spacer(minLength: 0)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text(elapsed(record.run, now: context.date)).font(.system(size: 10, design: .monospaced))
+                        LiveClock { now in
+                            Text(elapsed(record.run, now: now)).font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(Theme.secondary).monospacedDigit()
                         }
                     }
@@ -183,7 +195,7 @@ struct JobInspector: View {
                 Spacer(minLength: 0)
             }
             if steps.isEmpty {
-                Text("GitHub todavía no ha publicado los pasos de este job.")
+                Text(job.state.isActive ? "GitHub todavía no ha publicado los pasos de este job." : "Este job terminó sin ejecutar ningún paso.")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
             } else {
                 StepRail(steps: steps, selection: selected?.number, following: selectedStepNumber == nil) { number in
@@ -274,7 +286,7 @@ private struct StepRail: View {
                             .accessibilityLabel("Paso \(step.number), \(step.name), \(step.state.label)")
                     }
                 }.padding(.horizontal, 2)
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.never)
                 .onAppear { if let selection { reader.scrollTo(selection, anchor: .center) } }
                 .onChange(of: selection) { _, number in
                     guard following, let number else { return }

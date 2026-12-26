@@ -67,12 +67,12 @@ struct RepositoriesView: View {
                         }.buttonStyle(HandButtonStyle()).foregroundStyle(Theme.accent).disabled(store.isLoadingRepositories).padding(12)
                     }
                 }
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.never)
 
-            Button { store.screen = .dashboard; Task { await store.refresh() } } label: {
+            Button { store.screen = .dashboard; Task { await store.refresh(force: true) } } label: {
                 Text(store.selectedRepositories.isEmpty ? "Continuar sin repositorios" : "Monitorear \(store.selectedRepositories.count) repositorios")
             }.buttonStyle(AccentButton())
-        }.padding(22)
+        }.padding(22).task { await store.loadRepositoriesIfNeeded() }
     }
 
     private func addRepository() {

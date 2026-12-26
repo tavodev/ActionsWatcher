@@ -10,3 +10,4 @@ __pycache__/
 .swiftpm/
 build/
 artifacts/
+.signing-identity

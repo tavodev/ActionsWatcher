@@ -78,6 +78,18 @@ struct AccentButton: ButtonStyle {
     }
 }
 
+/// A compact button for the actions inside a card.
+struct CardButton: ButtonStyle {
+    var prominent = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            .foregroundStyle(prominent ? Theme.background : Theme.primary)
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(prominent ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+            .opacity(configuration.isPressed ? 0.75 : 1).handCursor()
+    }
+}
+
 struct Surface: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
@@ -115,13 +127,34 @@ struct SectionLabel: View {
     }
 }
 
+/// A clock that only ticks while the panel is open.
+struct LiveClock<Content: View>: View {
+    var every: TimeInterval = 1
+    @ViewBuilder let content: (Date) -> Content
+    @Environment(\.panelIsActive) private var panelIsActive
+    var body: some View {
+        if panelIsActive { TimelineView(.periodic(from: .now, by: every)) { content($0.date) } }
+        else { content(.now) }
+    }
+}
+
+func relativeAge(_ date: Date, now: Date = .now) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(date)))
+    if seconds < 10 { return "ahora" }
+    if seconds < 60 { return "hace \(seconds) s" }
+    if seconds < 3600 { return "hace \(seconds / 60) min" }
+    if seconds < 86_400 { return "hace \(seconds / 3600) h" }
+    return "hace \(seconds / 86_400) d"
+}
+
 func openGitHub(_ url: URL) {
     guard url.scheme == "https", url.host == "github.com" else { return }
     NSWorkspace.shared.open(url)
 }
 
 func elapsed(_ run: WorkflowRun, now: Date = .now) -> String {
-    let seconds = max(0, Int((run.state.isActive ? now : run.updatedAt).timeIntervalSince(run.startedAt)))
+    guard let span = run.state.isActive ? now.timeIntervalSince(run.startedAt) : run.duration else { return "—" }
+    let seconds = max(0, Int(span))
     if seconds >= 3600 { return "\(seconds / 3600) h \((seconds % 3600) / 60) min" }
     return seconds >= 60 ? "\(seconds / 60) min \(seconds % 60) s" : "\(seconds) s"
 }

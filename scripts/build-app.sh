@@ -14,6 +14,7 @@ cp Resources/Info.plist "$bundle/Contents/Info.plist"
 swift scripts/make-icon.swift "$PWD/build"
 cp build/AppIcon.icns "$bundle/Contents/Resources/AppIcon.icns"
 
-# Local builds use ad-hoc signing. Set SIGN_IDENTITY to a Developer ID for distribution.
-codesign --force --sign "${SIGN_IDENTITY:--}" "$bundle"
+# Without SIGN_IDENTITY the build is signed ad hoc. scripts/install.sh sets a stable identity.
+# Distribution also needs a timestamp, Hardened Runtime and notarization.
+codesign --force --timestamp=none --sign "${SIGN_IDENTITY:--}" "$bundle"
 printf '\nApp lista: %s\n' "$bundle"

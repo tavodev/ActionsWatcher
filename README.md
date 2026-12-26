@@ -4,7 +4,7 @@
 
 ActionsWatcher is a native macOS menu bar app for monitoring GitHub Actions. It uses SwiftUI and AppKit and connects directly to GitHub without third-party packages or intermediary services.
 
-See workflow runs, inspect jobs and steps, and get completion notifications from the menu bar.
+It follows each change from pull request to production and stays quiet until something breaks or it is your turn to act. When a run fails, it shows the error from the log and can open Claude Code in your local clone with the context already written.
 
 ## Build and launch
 
@@ -22,54 +22,72 @@ To explore sample data without connecting to GitHub, quit any running instance o
 ./scripts/run.sh --demo
 ```
 
-The script creates `build/ActionsWatcher.app`, which you can reopen by double-clicking it. The app appears in the menu bar. The script builds for your Mac's architecture and signs the bundle ad hoc for local use.
+The script creates `build/ActionsWatcher.app` and replaces any running copy. The app appears in the menu bar. The script builds for your Mac's architecture and signs the bundle ad hoc for local use.
+
+For daily use, install a signed copy in `~/Applications`.
+
+```sh
+security find-identity -v -p codesigning   # copy the hash of your own identity
+echo YOUR_IDENTITY_HASH > .signing-identity   # not tracked by Git
+./scripts/install.sh
+```
+
+Run `./scripts/install.sh` again to update. A stable identity lets macOS keep the notification permission and Keychain access between versions. Without `.signing-identity`, the script signs ad hoc.
 
 ## Connect to GitHub
 
 The app interface is in Spanish. This guide uses the labels shown in the app so you can find each control.
 
-Click **Usar mi sesión de GitHub CLI** to use an existing GitHub CLI session. ActionsWatcher looks for `gh` in standard Homebrew locations and keeps the token in memory during the session. To sign in to GitHub CLI, run `gh auth login --hostname github.com`. You can also connect with a personal access token.
+Click **Usar mi sesión de GitHub CLI** to use an existing GitHub CLI session. ActionsWatcher looks for `gh` in standard Homebrew locations and keeps the token in memory during the session. The app remembers which account you connected and keeps using it after `gh auth switch`. To sign in to GitHub CLI, run `gh auth login --hostname github.com`. You can also connect with a personal access token.
 
 1. Click **Conectar con un token personal**, then **Crear token** to create a fine-grained personal access token.
 2. Select a resource owner and the repositories you want to monitor.
-3. Set **Actions** to **Read-only**. GitHub already includes read access to **Metadata**.
+3. Set **Actions**, **Checks**, **Contents**, and **Pull requests** to **Read-only**. GitHub already includes read access to **Metadata**. Only **Actions** is required. Without the others, the app cannot recognize timeouts and billing blocks, check deleted branches, or follow pull requests.
 4. Paste the token into the app, click **Conectar**, and select the repositories to monitor.
 
 A fine-grained token has one resource owner. For private organization repositories, GitHub may require SSO during token creation and the organization may require approval. ActionsWatcher connects to `github.com`. [GitHub personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [SSO authorization](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
 
-## Monitor workflow runs
+## Daily use
 
-1. Click **Repositorios** (Repositories) at the bottom of the panel and select up to 10 repositories. You can search the list or add a repository by its `owner/repo` name or GitHub URL.
-2. Browse active and recent runs using the filters, search field, or activity chart. Clicking a cell in the chart opens its run.
-3. Open a run to see its progress ring and job map. Each card shows the job status and completed step count. Click **Ver los N jobs** to show the remaining jobs.
-4. Select a job card and click a point on the timeline to inspect a step. **Seguir actual** resumes following the current step. **Ver los N pasos** expands the full step list.
-5. Open **Preferencias** (Settings) to change the polling interval, notifications, or launch at login. The refresh button in the header requests a refresh when GitHub's retry window allows it.
+The **Ahora** (Now) tab answers one question: do I need to do something?
 
-The ring shows completed jobs out of the jobs GitHub has reported, including failed, canceled, and skipped jobs. The bars show step progress within each job. Use GitHub for the full logs and job dependencies.
+- **Necesita tu atención** lists what is broken now, with the cause in one line. **Arreglar con Claude** opens Claude Code. **Ver error** shows the log excerpt. The × dismisses that attempt, and a new failure appears again.
+- **Te toca** lists changes that wait for you: a pull request ready to merge, one with conflicts, or a merged release ready to deploy.
+- **En camino** shows changes that advance on their own and releases that reached production in the last 6 hours.
+- **En curso** lists the remaining active runs.
 
-## Features
+The **Historial** (History) tab keeps the full list with search and filters. Open any run for its job map and step inspector.
 
-- Menu bar status icon with an active run count. Right-click it to open the panel or quit.
-- Searchable, paginated repository list with support for up to 10 selected repositories.
-- Active and recent runs with workflow, branch, commit, duration, and attempt. The app also queries active runs separately to keep tracking older runs that are still in progress.
-- All, active, and failed run filters. Search by repository, branch, workflow, or title.
-- Job and step inspection for the displayed attempt, with failed jobs listed first and abbreviated action commit hashes. Hover over a truncated label to see the full name.
-- Live job updates while viewing a run and pagination for large job matrices.
-- Activity animations that respect macOS **Reduce Motion** and pause when the panel closes.
-- Failure notifications and optional success notifications. In **Preferencias**, click **Activar notificaciones en macOS** and grant permission. Notifications cover runs the app observed in progress during the current session. Click a notification to open the run in GitHub.
-- Polling every 15, 30, 60, or 120 seconds, with conditional ETag requests and limited concurrency. The app respects GitHub's retry window, backs off when all repository requests fail, and marks affected data as stale.
-- Optional launch at login. Move the app to Applications before enabling this setting. macOS may prompt you to approve the login item.
-- Demo mode with labeled sample data and offline browsing.
+The menu bar icon shows failures first, then releases that wait for you, then running work. Running work and connection trouble never hide a failure.
 
-The menu bar indicator prioritizes active runs. When they finish, it summarizes the latest known result per repository, workflow, and branch. A new successful run clears an earlier failure from that combination's summary.
+### What counts as a failure
+
+- The latest result of each workflow and branch counts. Canceled and skipped runs do not hide an earlier failure.
+- A run that GitHub stopped for exceeding its time limit counts as a failure, although GitHub reports it as canceled.
+- Failures on deleted branches or closed pull requests are ignored. Failed deployments never expire.
+- When GitHub blocks Actions over payments or the spending limit, you see one notice instead of one per run.
+
+### Release tracking
+
+The app reads each workflow's role from its name and file. A name with `deploy` and `staging`, `preview`, or `dev` is staging. A name with `deploy` and `prod`, or just `deploy`, is production. Everything else is a check. It links runs to a pull request through its head and merge commits, and it needs no configuration. Pull requests that target the default branch are treated as releases.
+
+### Fix with Claude
+
+The button opens a `claude-cli://` link with the repository, commit, job, step, and log excerpt. **Nothing is sent until you press Enter in Claude.** The text marks log content as data, not instructions. Claude opens the clone where you last used it. If it cannot find one, choose the folder in **Preferencias → Claude Code**. The link does not change branches. [Claude Code deep links](https://code.claude.com/docs/en/deep-links)
+
+### Notifications
+
+By default you get a notification when something fails or hangs, when a release waits for you, and when one reaches production. Successful runs are silent. Runs that finish between two checks, during sleep, or while the app is closed are also reported, and more than three at once are grouped. The first time you add a repository, its history is silent.
+
+The app polls every 15, 30, 60, or 120 seconds, and at least every 10 seconds while something runs. If the network fails, it retries on its own.
 
 ActionsWatcher monitors GitHub Actions runs. For a deployment that continues after its workflow finishes, check the deployment provider for its status.
 
 ## Data and credentials
 
-ActionsWatcher makes read-only requests directly to the GitHub API and has no analytics. It saves manually entered tokens in macOS Keychain and keeps tokens obtained from GitHub CLI in memory. Local preferences store the selected repositories, connection mode, polling interval, and notification options.
+ActionsWatcher makes read-only requests directly to the GitHub API and has no analytics. It saves manually entered tokens in macOS Keychain and keeps tokens obtained from GitHub CLI in memory. Local preferences store the selected repositories, account name, connection mode, polling interval, notification options, and clone folders. `~/Library/Application Support/ActionsWatcher/ledger.json` remembers which runs were already processed, including titles and branch names. Only your user can read it. Logs stay in memory. The context of a failure leaves the app only when you open Claude or copy it, and in the notification text if you keep that option on.
 
-Click **Desconectar** (Disconnect) to remove the token stored by ActionsWatcher and clear the repository selection. You can continue using your GitHub CLI session.
+Click **Desconectar** (Disconnect) to remove the token stored by ActionsWatcher, its local memory, and the repository selection. You can continue using your GitHub CLI session.
 
 ## Appearance
 
@@ -96,10 +114,10 @@ The core tests use mocked HTTP responses. See the development guide for the arch
 
 | Path | Contents |
 | --- | --- |
-| `Sources/ActionsWatcherCore` | Models, HTTP client, and monitoring rules |
+| `Sources/ActionsWatcherCore` | Monitoring engine, HTTP client, and rules |
 | `Sources/ActionsWatcher` | Interface, menu bar, preferences, Keychain, and notifications |
 | `Tests/ActionsWatcherCoreTests` | HTTP client and monitoring tests |
-| `scripts` | Build and packaging scripts and icon generation |
+| `scripts` | Build, packaging, and installation scripts and icon generation |
 | `Resources` | macOS bundle metadata |
 | `docs` | Development and validation notes |
 
