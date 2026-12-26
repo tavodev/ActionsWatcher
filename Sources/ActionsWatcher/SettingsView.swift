@@ -22,12 +22,17 @@ struct GeneralSettings: View {
                 }.onChange(of: store.refreshInterval) { _, _ in store.persistSettings() }
                 Toggle("Abrir al iniciar sesión", isOn: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
             } footer: { SettingsNote("Mientras algo está en curso, se actualiza al menos cada 10 segundos.") }
-            Section("Cuenta") {
+            Section {
                 LabeledContent {
                     Button(store.isDemo ? "Salir de la demostración" : "Desconectar…") {
                         if store.isDemo { store.exitDemo() } else { confirmSignOut = true }
                     }
                 } label: { Label(store.user.map { "@\($0)" } ?? "GitHub", systemImage: "person.crop.circle") }
+            } header: { Text("Cuenta") } footer: {
+                if store.allowanceDenied {
+                    SettingsNote("Tu token no puede leer los minutos de Actions que te quedan. Con GitHub CLI, ejecuta gh auth refresh -h github.com -s user y vuelve a abrir la app. Con un token granular, agrega el permiso de cuenta Plan en modo de lectura.")
+                        .textSelection(.enabled)
+                }
             }
             Section {} footer: {
                 SettingsNote("La app solo lee la API de GitHub y no modifica tus repositorios. Versión \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "de desarrollo").")

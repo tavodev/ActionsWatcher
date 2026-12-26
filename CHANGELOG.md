@@ -20,6 +20,7 @@
 - One summary for the panel and the menu bar icon, which no longer reports calm when a repository could not be read.
 - **Ajustes** opens in its own window and includes repositories, notifications, and Claude Code.
 - Jobs expand in place to show their steps, and rows have context menus.
+- Show the Actions minutes left in your personal plan and when they renew.
 - Keyboard shortcuts for tabs, search, refresh, settings, closing, and quitting.
 - `scripts/install.sh` signs with a stable identity and installs in `~/Applications`.
 - Fix paste and select all in text fields, incorrect durations for old runs, and CPU use with the panel closed.

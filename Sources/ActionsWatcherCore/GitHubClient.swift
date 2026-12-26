@@ -27,6 +27,8 @@ public protocol GitHubAPI: Sendable {
     func annotations(repository: String, jobID: Int) async throws -> [CheckAnnotation]
     func stepLog(repository: String, jobID: Int, step: Int) async throws -> String?
     func refExists(repository: String, name: String) async throws -> Bool
+    /// Nil when the plan's allowance is unknown. Throws `forbidden` when the token cannot read billing.
+    func allowance(now: Date) async throws -> ActionsAllowance?
 }
 
 /// Keeps the token on GitHub: same-host redirects (renamed repositories) stay authenticated,
@@ -161,6 +163,30 @@ public actor GitHubClient: GitHubAPI {
         return false
     }
 
+    public func allowance(now: Date) async throws -> ActionsAllowance? {
+        let account = try await user(), month = BillingMonth(containing: now)
+        // GitHub omits the plan instead of failing when the token lacks the permission.
+        guard let plan = account.plan?.name else { throw GitHubError.forbidden }
+        let usage: UsageResponse
+        do {
+            usage = try await get("users/\(account.login)/settings/billing/usage",
+                query: ["year": String(month.year), "month": String(month.month)])
+        } catch GitHubError.notFound { throw GitHubError.forbidden }
+        return ActionsAllowance(plan: plan, usage: usage.usageItems,
+            publicRepositories: try await publicRepositories(of: account.login), now: now)
+    }
+
+    /// Lowercased names, without the owner, as the usage report gives them.
+    private func publicRepositories(of login: String) async throws -> Set<String> {
+        var names: Set<String> = [], page = 1
+        while true {
+            let batch: [Repository] = try await get("users/\(login)/repos", query: ["type": "owner", "per_page": "100", "page": String(page)])
+            names.formUnion(batch.filter { !$0.isPrivate }.map { $0.name.lowercased() })
+            if batch.count < 100 { return names }
+            page += 1
+        }
+    }
+
     private func validated(_ repository: String) throws -> String {
         guard let name = RepositoryLocator.parse(repository) else { throw GitHubError.notFound }
         return name
@@ -249,5 +275,6 @@ public actor GitHubClient: GitHubAPI {
         let workflowRuns: [WorkflowRun]
         enum CodingKeys: String, CodingKey { case workflowRuns = "workflow_runs" }
     }
+    private struct UsageResponse: Decodable { let usageItems: [UsageItem] }
     private struct JobsResponse: Decodable { let jobs: [WorkflowJob] }
 }

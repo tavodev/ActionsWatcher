@@ -28,6 +28,7 @@ Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copia
 | `ActionsWatcherApp.swift` | Ciclo de vida, `NSStatusItem`, popover, menú y atajos, notificaciones y renders nativos. |
 | `MonitorEngine.swift` | Sesión, ciclo de consultas, reintentos, investigación de fallos y eventos. |
 | `MonitorSummary.swift` | Resumen único que muestran el título del panel y el icono de la barra de menús, y plurales. |
+| `ActionsAllowance.swift` | Consumo incluido de Actions que queda en el mes, según el plan y el informe de facturación. |
 | `MonitorLedger.swift` | Memoria persistente de ejecuciones procesadas, fallos abiertos y descartes. |
 | `Attention.swift` | Reglas que deciden qué es un fallo abierto. |
 | `ReleaseTrain.swift` | Etapas de un cambio desde el PR hasta producción. |
@@ -51,6 +52,8 @@ Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copia
 El motor y el cliente HTTP son actores, y el estado de la interfaz está aislado al actor principal. El motor devuelve una instantánea por ciclo con el estado que se muestra y los eventos que se anuncian. La interfaz no toma decisiones de seguimiento.
 
 Se consultan hasta tres repositorios a la vez. Cada uno aporta sus 100 ejecuciones más recientes y los 40 PR actualizados más recientemente. Cada diez ciclos se buscan también ejecuciones activas más antiguas y se actualizan la lista de workflows, la rama principal y los fallos sin resolver que salieron de la lista. Las respuestas sin cambios devuelven 304 y reutilizan el valor ya decodificado.
+
+La facturación se lee aparte del ciclo, cada 10 minutos, o al actualizar manualmente si la última lectura tiene más de un minuto. Sus errores nunca afectan el estado de la conexión. GitHub no expone el saldo incluido, así que `ActionsAllowance.includedByPlan` lo copia de la documentación y hay que actualizarlo si GitHub lo cambia.
 
 Un ciclo fallido se reintenta a los 30 segundos con el intervalo predeterminado, y la espera se duplica hasta 5 minutos. La actualización manual, el regreso de la suspensión y la recuperación de la red omiten esa espera, pero nunca un límite de GitHub. Un 401 vuelve a leer el token una vez antes de pedirle algo al usuario. La app nunca detiene `gh auth token` antes de tiempo, porque interrumpir una renovación puede perder la sesión guardada.
 

@@ -42,7 +42,7 @@ Para conectar con un token personal de acceso granular, sigue estos pasos.
 
 1. Abre **Conectar con un token personal → Crear token**.
 2. Selecciona un propietario de recursos y los repositorios que quieres monitorear.
-3. Asigna acceso de lectura a **Actions**, **Checks**, **Contents** y **Pull requests**. GitHub incluye acceso de lectura a **Metadata** en estos tokens. Solo **Actions** es obligatorio. Sin los demás, la app no reconoce tiempos agotados ni bloqueos por pagos, no comprueba ramas eliminadas y no sigue los PR.
+3. Asigna acceso de lectura a **Actions**, **Checks**, **Contents** y **Pull requests**. GitHub incluye acceso de lectura a **Metadata** en estos tokens. Solo **Actions** es obligatorio. Sin los demás, la app no reconoce tiempos agotados ni bloqueos por pagos, no comprueba ramas eliminadas y no sigue los PR. Para ver los minutos de Actions que te quedan, asigna también lectura al permiso de cuenta **Plan**.
 4. Pega el token en la app, pulsa **Conectar** y elige los repositorios que quieras seguir.
 
 Cada token granular se limita a un propietario de recursos. Para repositorios privados de una organización, GitHub puede solicitar autenticación SSO al crear el token y la organización puede exigir su aprobación. La app se conecta a `github.com`. [Tokens personales de GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Autorización SSO](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
@@ -61,6 +61,18 @@ Después de ocultar algo, **Deshacer** queda visible durante 8 segundos. Más ta
 La pestaña **Historial** conserva la lista completa con búsqueda y filtros. Abre cualquier ejecución para ver sus jobs y despliega un job para ver sus pasos. Haz clic derecho en una fila para ver más acciones, como copiar su enlace.
 
 El título del panel y el icono de la barra de menús muestran el mismo resumen, por prioridad: fallos, problemas de sesión o conexión, cambios que te esperan y trabajo en curso. De los cambios que te esperan, la barra de menús solo cuenta los releases. Ni el trabajo en curso ni un problema de conexión ocultan un fallo. Si un repositorio no se pudo leer, la app no afirma que todo está bien.
+
+### Minutos de Actions restantes
+
+La parte inferior de **Ahora** muestra cuántos minutos incluidos le quedan este mes a tu cuenta personal y cuándo se renuevan. Cambia a naranja al llegar al 10 % y a rojo al agotarse. Haz clic para abrir la facturación en GitHub.
+
+GitHub otorga ese saldo en dólares y su API solo informa el consumo. La app resta ese consumo del saldo documentado de tu plan, 12 USD en Free y 18 USD en Pro, y muestra el resultado en minutos estándar de Linux. Un minuto de Windows gasta cerca de 1.7 y uno de macOS, cerca de 10. Los repositorios públicos no cuentan. La cifra es una estimación, no incluye organizaciones y se oculta en otros planes. [Facturación de GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+
+Con GitHub CLI, el token necesita el permiso `user`. Si no ves los minutos, ejecuta este comando y vuelve a abrir la app.
+
+```sh
+gh auth refresh -h github.com -s user
+```
 
 ### Atajos de teclado
 
