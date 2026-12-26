@@ -2,26 +2,43 @@ import ActionsWatcherCore
 import AppKit
 import SwiftUI
 
+/// Semantic colors that follow the Mac's appearance and its Increase Contrast setting.
+/// The app keeps its own identity in the accent: navy in light, cream in dark.
+/// Text uses the system styles title3, headline, callout, subheadline and caption, so nothing goes below 10 pt.
 enum Theme {
-    static let background = Color(hex: 0x010736)
-    static let surface = Color(hex: 0x0D1C42)
-    static let raised = Color(hex: 0x22396F)
-    static let accent = Color(hex: 0xFCF1D0)
-    static let border = accent.opacity(0.13)
-    static let primary = accent
-    static let secondary = accent.opacity(0.76)
-    static let muted = accent.opacity(0.58)
+    static let accent = adaptive(0x22396F, 0xFCF1D0)
+    static let onAccent = adaptive(0xFFFFFF, 0x010736)
+    static let secondary = adaptive(0x55555C, 0xB0B0B7, highContrast: (0x2E2E33, 0xDADADF))
+    static let success = adaptive(0x1F7A3A, 0x6FD58A, highContrast: (0x11562A, 0x9BEBB0))
+    static let warning = adaptive(0x8F5400, 0xFFB454, highContrast: (0x683C00, 0xFFD08F))
+    static let failure = adaptive(0xBF2C27, 0xFF8078, highContrast: (0x8F1510, 0xFFB0AB))
+    static let card = adaptive(0x000000, 0xFFFFFF, alpha: (0.045, 0.07))
+    static let control = adaptive(0x000000, 0xFFFFFF, alpha: (0.08, 0.13), highContrastAlpha: (0.18, 0.28))
+    static let hover = adaptive(0x000000, 0xFFFFFF, alpha: (0.05, 0.06))
 
-    // Semantic colors distinguish workflow results from the navy-and-cream interface.
-    static let success = Color(hex: 0xA4E8B4)
-    static let warning = Color(hex: 0xE9C77C)
-    static let failure = Color(hex: 0xF29393)
+    static let groupRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 6
+    static let panelWidth: CGFloat = 380
+    static let panelMaxHeight: CGFloat = 600
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32, alpha: (Double, Double) = (1, 1),
+                                 highContrast: (UInt32, UInt32)? = nil, highContrastAlpha: (Double, Double)? = nil) -> Color {
+        let contrast = highContrast ?? (light, dark), contrastAlpha = highContrastAlpha ?? alpha
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
+            case .darkAqua: NSColor(hex: dark, alpha: alpha.1)
+            case .accessibilityHighContrastAqua: NSColor(hex: contrast.0, alpha: contrastAlpha.0)
+            case .accessibilityHighContrastDarkAqua: NSColor(hex: contrast.1, alpha: contrastAlpha.1)
+            default: NSColor(hex: light, alpha: alpha.0)
+            }
+        })
+    }
 }
 
-extension Color {
-    init(hex: UInt32) {
-        self.init(.sRGB, red: Double((hex >> 16) & 255) / 255,
-                  green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255, opacity: 1)
+private extension NSColor {
+    convenience init(hex: UInt32, alpha: Double) {
+        self.init(srgbRed: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255,
+                  blue: Double(hex & 255) / 255, alpha: alpha)
     }
 }
 
@@ -47,85 +64,7 @@ extension RunState {
     }
 }
 
-struct StatusIcon: View {
-    let state: RunState
-    var size: CGFloat = 17
-    var body: some View {
-        ActivityGlyph(state: state, size: size)
-    }
-}
-
-struct IconButton: View {
-    let symbol: String
-    let label: String
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.secondary).frame(width: 29, height: 29)
-                .background(Theme.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-        }.buttonStyle(HandButtonStyle()).help(label).accessibilityLabel(label)
-    }
-}
-
-struct AccentButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.background).frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(Theme.accent.opacity(configuration.isPressed ? 0.75 : 1), in: RoundedRectangle(cornerRadius: 10))
-            .handCursor()
-    }
-}
-
-/// A compact button for the actions inside a card.
-struct CardButton: ButtonStyle {
-    var prominent = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 11, weight: .semibold)).lineLimit(1)
-            .foregroundStyle(prominent ? Theme.background : Theme.primary)
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(prominent ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 8))
-            .opacity(configuration.isPressed ? 0.75 : 1).handCursor()
-    }
-}
-
-struct Surface: ViewModifier {
-    func body(content: Content) -> some View {
-        content.padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.border, lineWidth: 1))
-    }
-}
-
-extension View { func surface() -> some View { modifier(Surface()) } }
-
-struct ErrorBanner: View {
-    let message: String
-    var dismiss: (() -> Void)?
-    var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warning)
-            Text(message).font(.system(size: 11)).foregroundStyle(Theme.primary).fixedSize(horizontal: false, vertical: true)
-            if let dismiss {
-                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 10)) }
-                    .buttonStyle(HandButtonStyle()).foregroundStyle(Theme.secondary).accessibilityLabel("Cerrar aviso")
-            }
-        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-struct SectionLabel: View {
-    let title: String
-    var trailing: String?
-    var body: some View {
-        HStack {
-            Text(title).tracking(1.6)
-            Spacer()
-            if let trailing { Text(trailing).monospacedDigit() }
-        }.font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.muted)
-    }
-}
+// MARK: - Time
 
 /// A clock that only ticks while the panel is open.
 struct LiveClock<Content: View>: View {
@@ -138,18 +77,17 @@ struct LiveClock<Content: View>: View {
     }
 }
 
-func relativeAge(_ date: Date, now: Date = .now) -> String {
+/// How long ago, without the preposition: "16 min".
+func age(_ date: Date, now: Date = .now) -> String {
     let seconds = max(0, Int(now.timeIntervalSince(date)))
-    if seconds < 10 { return "ahora" }
-    if seconds < 60 { return "hace \(seconds) s" }
-    if seconds < 3600 { return "hace \(seconds / 60) min" }
-    if seconds < 86_400 { return "hace \(seconds / 3600) h" }
-    return "hace \(seconds / 86_400) d"
+    if seconds < 60 { return "\(seconds) s" }
+    if seconds < 3600 { return "\(seconds / 60) min" }
+    if seconds < 86_400 { return "\(seconds / 3600) h" }
+    return "\(seconds / 86_400) d"
 }
 
-func openGitHub(_ url: URL) {
-    guard url.scheme == "https", url.host == "github.com" else { return }
-    NSWorkspace.shared.open(url)
+func relativeAge(_ date: Date, now: Date = .now) -> String {
+    now.timeIntervalSince(date) < 10 ? "ahora" : "hace \(age(date, now: now))"
 }
 
 func elapsed(_ run: WorkflowRun, now: Date = .now) -> String {
@@ -157,4 +95,9 @@ func elapsed(_ run: WorkflowRun, now: Date = .now) -> String {
     let seconds = max(0, Int(span))
     if seconds >= 3600 { return "\(seconds / 3600) h \((seconds % 3600) / 60) min" }
     return seconds >= 60 ? "\(seconds / 60) min \(seconds % 60) s" : "\(seconds) s"
+}
+
+func openGitHub(_ url: URL) {
+    guard url.scheme == "https", url.host == "github.com" else { return }
+    NSWorkspace.shared.open(url)
 }

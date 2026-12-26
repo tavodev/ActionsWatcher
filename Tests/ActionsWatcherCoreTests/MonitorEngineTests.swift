@@ -214,6 +214,21 @@ final class MonitorEngineTests: XCTestCase {
         XCTAssertEqual(later.attention.map(\.record.run.id), [2])
     }
 
+    func testDismissalCanBeUndone() async throws {
+        let engine = engine()
+        github.runs = [run(1, "failure")]
+        let first = await engine.cycle(repositories: [repo])
+        let key = try XCTUnwrap(first.attention.first?.key)
+        let hidden = await engine.dismiss(key)
+        XCTAssertEqual(hidden.dismissedFailures.map(\.key), [key])
+        let restored = await engine.restore(key)
+        XCTAssertEqual(restored.attention.map(\.key), [key])
+        XCTAssertTrue(restored.dismissedFailures.isEmpty)
+        // It was already announced, so bringing it back stays silent.
+        let later = await engine.cycle(repositories: [repo])
+        XCTAssertTrue(later.events.isEmpty)
+    }
+
     func testReleaseTurnsAreAnnouncedOnce() async {
         let engine = engine()
         github.workflowList = [WorkflowInfo(id: 1, name: "CI", path: "ci.yml"), WorkflowInfo(id: 2, name: "Deploy prod", path: "deploy-prod.yml")]

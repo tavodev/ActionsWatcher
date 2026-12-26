@@ -25,8 +25,9 @@ Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copia
 
 | Componente | Responsabilidad |
 | --- | --- |
-| `ActionsWatcherApp.swift` | Ciclo de vida, `NSStatusItem`, popover, notificaciones y renders nativos. |
+| `ActionsWatcherApp.swift` | Ciclo de vida, `NSStatusItem`, popover, menú y atajos, notificaciones y renders nativos. |
 | `MonitorEngine.swift` | Sesión, ciclo de consultas, reintentos, investigación de fallos y eventos. |
+| `MonitorSummary.swift` | Resumen único que muestran el título del panel y el icono de la barra de menús, y plurales. |
 | `MonitorLedger.swift` | Memoria persistente de ejecuciones procesadas, fallos abiertos y descartes. |
 | `Attention.swift` | Reglas que deciden qué es un fallo abierto. |
 | `ReleaseTrain.swift` | Etapas de un cambio desde el PR hasta producción. |
@@ -34,15 +35,18 @@ Incluye el aviso de copyright y el texto de la licencia cuando distribuyas copia
 | `ClaudeHandoff.swift` | Texto y enlace para Claude Code. |
 | `MonitorStore.swift` | Estado de la interfaz, preferencias, temporizador de consultas y cambios de red. |
 | `Notifier.swift` | Notificaciones de macOS y sus acciones. |
-| `InboxViews.swift` | Tarjetas de fallos y releases, y detalle del fallo. |
+| `RootView.swift`, `DashboardView.swift` | Pantallas del panel, encabezado, **Ahora** e **Historial**. |
+| `InboxRows.swift` | Filas de fallos, releases y ejecuciones, con sus menús contextuales. |
+| `Components.swift` | Botones, filas agrupadas, avisos y la vista desplazable que se ajusta a su contenido. |
+| `SettingsWindow.swift`, `SettingsView.swift` | Ventana de Ajustes y sus paneles. |
+| `RepositoriesView.swift`, `OnboardingView.swift` | Selector de repositorios y primera conexión. |
 | `Credentials.swift` | Lectura de la sesión de GitHub CLI y almacenamiento de tokens personales en Keychain. |
 | `GitHubClient.swift` | Consultas GET a GitHub, caché ETag en memoria, paginación y límites de solicitudes. |
 | `Models.swift` | Estados, papel de cada workflow, validación de repositorios y ordenación. |
 | `WorkflowProgress.swift` | Conteo de progreso, prioridad de jobs y abreviación de hashes para la interfaz. |
-| `ProgressVisuals.swift` | Anillo, tarjetas de jobs, barras de pasos e indicadores de actividad. |
-| `RunDetailView.swift` | Mapa de jobs e inspector interactivo de pasos. |
-| `HandCursor.swift` | Cursor de mano para controles habilitados, con compatibilidad para macOS 14. |
-| `Theme.swift` | Paleta, estilos compartidos y presentación de estados. |
+| `ProgressVisuals.swift` | Iconos de estado, etapas de un cambio, segmentos de pasos y tira de actividad reciente. |
+| `RunDetailView.swift` | Causa del fallo y lista de jobs desplegables. |
+| `Theme.swift` | Colores adaptables, medidas y formatos de tiempo. |
 
 El motor y el cliente HTTP son actores, y el estado de la interfaz está aislado al actor principal. El motor devuelve una instantánea por ciclo con el estado que se muestra y los eventos que se anuncian. La interfaz no toma decisiones de seguimiento.
 
@@ -52,15 +56,17 @@ Un ciclo fallido se reintenta a los 30 segundos con el intervalo predeterminado,
 
 Los logs salen del endpoint por paso, que redirige a un almacenamiento temporal en otro host. `RedirectGuard` elimina el token de cualquier redirección que salga del origen de la API. Si `LogExcerpt` no reconoce una causa, muestra las últimas líneas y no la inventa. Para admitir otra herramienta, añade una regla y una prueba con una muestra de su salida.
 
-Los jobs se consultan por intento, con paginación, cuando se abre una ejecución y cuando esa ejecución se actualiza. El mapa agrupa estados y prioriza fallos, actividad y espera; no infiere un grafo de dependencias.
+Los jobs se consultan por intento, con paginación, cuando se abre una ejecución y cuando esa ejecución se actualiza. La lista muestra primero los jobs fallidos, activos y en espera, en ese orden, y agrupa los cancelados y omitidos al final. No infiere un grafo de dependencias.
 
-Las animaciones de actividad usan `TimelineView`. La visibilidad del popover controla su pausa, y la preferencia **Reducir movimiento** desactiva el movimiento continuo y las transiciones. El cursor utiliza `pointerStyle` en macOS 15 o posterior y rectángulos de cursor de AppKit en macOS 14.
+Las animaciones de actividad usan `TimelineView`. La visibilidad del popover controla su pausa, y la preferencia **Reducir movimiento** desactiva el movimiento continuo y las transiciones.
+
+El panel mide 380 puntos de ancho y crece con su contenido hasta 600. Usa cinco estilos de texto del sistema, de `title3` a `caption`, un radio de 10 para los grupos y de 6 para los controles, y separaciones de 4, 8, 12 o 16. Cada pantalla tiene como máximo un botón destacado. El popover toma su apariencia de la app porque, de forma predeterminada, copia la de la barra de menús, que puede ser oscura en modo claro. También pinta un fondo opaco para que el texto se lea sobre cualquier ventana.
 
 ## Datos y compatibilidad del nombre
 
 El nombre de producto, ejecutable y paquete es **ActionsWatcher**. Se conserva el identificador interno `dev.tavodev.actions-bar` en `Info.plist` y en el servicio de Keychain para mantener el acceso a preferencias y credenciales de la app anterior. Cambiar estos identificadores requiere planificar una migración de datos.
 
-Las preferencias guardan repositorios seleccionados, nombre de la cuenta, modo de conexión, intervalo, opciones de notificación y carpetas locales. La memoria del motor es un archivo JSON con permisos `0600` en `~/Library/Application Support/ActionsWatcher/`. Nunca contiene logs ni tokens. Los tokens personales se almacenan en Keychain; los obtenidos de GitHub CLI y la caché de respuestas se conservan en memoria. Desconectar no cierra la sesión de `gh`.
+Las preferencias guardan repositorios seleccionados, nombre de la cuenta, modo de conexión, intervalo, tema, opciones de notificación y carpetas locales. La memoria del motor es un archivo JSON con permisos `0600` en `~/Library/Application Support/ActionsWatcher/`. Nunca contiene logs ni tokens. Los tokens personales se almacenan en Keychain; los obtenidos de GitHub CLI y la caché de respuestas se conservan en memoria. Desconectar no cierra la sesión de `gh`.
 
 ## Validación
 
@@ -80,7 +86,7 @@ Con el bundle compilado y una sesión gráfica de macOS activa, puedes generar c
 build/ActionsWatcher.app/Contents/MacOS/ActionsWatcher --preview artifacts/previews
 ```
 
-Revisa `dashboard.png`, `history.png`, `calm.png`, `detail.png`, `job-inspector.png`, `detail-failure.png`, `detail-waiting.png`, `repositories.png`, `settings.png` y `onboarding.png`. El render usa AppKit para incluir los controles nativos. Requiere acceso a los servicios gráficos de macOS; un sandbox puede bloquear ese acceso aunque la compilación funcione.
+Las vistas del panel son `dashboard`, `undo`, `history`, `history-dismissed`, `calm`, `detail`, `detail-failure`, `detail-waiting`, `setup-repositories` y `onboarding`. Las de Ajustes son `settings-general`, `settings-repositories`, `settings-notifications` y `settings-claude`. Cada una tiene una versión oscura `.png` y otra clara `-light.png`. El render usa AppKit para incluir los controles nativos. Requiere acceso a los servicios gráficos de macOS; un sandbox puede bloquear ese acceso aunque la compilación funcione.
 
 El mismo comando genera tres pares de imágenes del indicador de actividad. Puedes comparar los pares con Python 3.
 
@@ -102,4 +108,4 @@ PY
 
 Esta comparación comprueba el movimiento del indicador y sus estados de pausa; no sustituye una revisión del resto de las transiciones o una prueba de clics y navegación.
 
-Para una revisión manual, conecta GitHub, selecciona repositorios, abre una ejecución, cambia de job y paso, verifica el cursor sobre los controles y comprueba una notificación de finalización. Revisa también el comportamiento con **Reducir movimiento** activado.
+Para una revisión manual, conecta GitHub, selecciona repositorios, abre una ejecución, despliega sus jobs, descarta un fallo y deshazlo, prueba los atajos, abre Ajustes y comprueba una notificación de finalización. Cambia macOS entre claro y oscuro con el panel abierto. Revisa también el comportamiento con **Reducir movimiento** activado.

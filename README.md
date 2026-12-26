@@ -51,14 +51,27 @@ A fine-grained token has one resource owner. For private organization repositori
 
 The **Ahora** (Now) tab answers one question: do I need to do something?
 
-- **Necesita tu atención** lists what is broken now, with the cause in one line. **Arreglar con Claude** opens Claude Code. **Ver error** shows the log excerpt. The × dismisses that attempt, and a new failure appears again.
-- **Te toca** lists changes that wait for you: a pull request ready to merge, one with conflicts, or a merged release ready to deploy.
-- **En camino** shows changes that advance on their own and releases that reached production in the last 6 hours.
-- **En curso** lists the remaining active runs.
+- **Requiere atención** lists what is broken now, with the cause in up to three lines. **Arreglar con Claude** opens Claude Code. Click the row to see the log excerpt and the jobs. **Descartar** hides that attempt, and a new failure appears again.
+- **Te toca** lists changes that wait for you: a pull request ready to merge, one with conflicts, or a merged release ready to deploy. **Ocultar** hides one until it moves forward.
+- **En curso** shows changes that advance on their own and the remaining active runs.
+- **Recién publicado** shows releases that reached production in the last 6 hours.
 
-The **Historial** (History) tab keeps the full list with search and filters. Open any run for its job map and step inspector.
+After you hide something, **Deshacer** (Undo) stays visible for 8 seconds. Later, use **Recuperar** (Restore) in **Historial**.
 
-The menu bar icon shows failures first, then releases that wait for you, then running work. Running work and connection trouble never hide a failure.
+The **Historial** (History) tab keeps the full list with search and filters. Open any run to see its jobs, and expand a job to see its steps. Right-click a row for more actions, such as copying its link.
+
+The panel title and the menu bar icon show the same summary, by priority: failures, sign-in or connection trouble, changes that wait for you, and running work. The menu bar counts only releases among the changes that wait for you. Running work and connection trouble never hide a failure. If a repository could not be read, the app does not claim that everything is fine.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘1`, `⌘2` | Show **Ahora** or **Historial** |
+| `⌘F` | Search in **Historial** |
+| `⌘R` | Refresh now |
+| `⌘,` | Open **Ajustes** (Settings) |
+| `Esc` | Go back from a run |
+| `⌘W`, `⌘Q` | Close the window or quit |
 
 ### What counts as a failure
 
@@ -73,7 +86,7 @@ The app reads each workflow's role from its name and file. A name with `deploy` 
 
 ### Fix with Claude
 
-The button opens a `claude-cli://` link with the repository, commit, job, step, and log excerpt. **Nothing is sent until you press Enter in Claude.** The text marks log content as data, not instructions. Claude opens the clone where you last used it. If it cannot find one, choose the folder in **Preferencias → Claude Code**. The link does not change branches. [Claude Code deep links](https://code.claude.com/docs/en/deep-links)
+The button opens a `claude-cli://` link with the repository, commit, job, step, and log excerpt. **Nothing is sent until you press Enter in Claude.** The text marks log content as data, not instructions. Claude opens the clone where you last used it. If it cannot find one, choose the folder in **Ajustes → Claude Code**. The link does not change branches. [Claude Code deep links](https://code.claude.com/docs/en/deep-links)
 
 ### Notifications
 
@@ -85,20 +98,22 @@ ActionsWatcher monitors GitHub Actions runs. For a deployment that continues aft
 
 ## Data and credentials
 
-ActionsWatcher makes read-only requests directly to the GitHub API and has no analytics. It saves manually entered tokens in macOS Keychain and keeps tokens obtained from GitHub CLI in memory. Local preferences store the selected repositories, account name, connection mode, polling interval, notification options, and clone folders. `~/Library/Application Support/ActionsWatcher/ledger.json` remembers which runs were already processed, including titles and branch names. Only your user can read it. Logs stay in memory. The context of a failure leaves the app only when you open Claude or copy it, and in the notification text if you keep that option on.
+ActionsWatcher makes read-only requests directly to the GitHub API and has no analytics. It saves manually entered tokens in macOS Keychain and keeps tokens obtained from GitHub CLI in memory. Local preferences store the selected repositories, account name, connection mode, polling interval, theme, notification options, and clone folders. `~/Library/Application Support/ActionsWatcher/ledger.json` remembers which runs were already processed, including titles and branch names. Only your user can read it. Logs stay in memory. The context of a failure leaves the app only when you open Claude or copy it, and in the notification text if you keep that option on.
 
 Click **Desconectar** (Disconnect) to remove the token stored by ActionsWatcher, its local memory, and the repository selection. You can continue using your GitHub CLI session.
 
 ## Appearance
 
-| Use | Color |
-| --- | --- |
-| Background | `#010736` |
-| Cards | `#0D1C42` |
-| Raised surfaces and selection | `#22396F` |
-| Primary text and accents | `#FCF1D0` |
+By default, ActionsWatcher follows the light or dark appearance of your Mac. To always use one, choose **Claro** (Light) or **Oscuro** (Dark) in **Ajustes → General → Tema**. It also follows the macOS **Increase Contrast** setting. Backgrounds and text use neutral tones.
 
-Status icons and labels accompany the colors for success, waiting, and failure. Controls have accessibility labels. Interactive controls use a pointing-hand cursor, and text fields retain the text cursor.
+| Use | Light | Dark |
+| --- | --- | --- |
+| Accent | `#22396F` | `#FCF1D0` |
+| Success | `#1F7A3A` | `#6FD58A` |
+| Waiting | `#8F5400` | `#FFB454` |
+| Failure | `#BF2C27` | `#FF8078` |
+
+Status icons and labels accompany the colors. Controls have accessibility labels.
 
 ## Development and validation
 
@@ -115,7 +130,7 @@ The core tests use mocked HTTP responses. See the development guide for the arch
 | Path | Contents |
 | --- | --- |
 | `Sources/ActionsWatcherCore` | Monitoring engine, HTTP client, and rules |
-| `Sources/ActionsWatcher` | Interface, menu bar, preferences, Keychain, and notifications |
+| `Sources/ActionsWatcher` | Interface, menu bar, settings, Keychain, and notifications |
 | `Tests/ActionsWatcherCoreTests` | HTTP client and monitoring tests |
 | `scripts` | Build, packaging, and installation scripts and icon generation |
 | `Resources` | macOS bundle metadata |

@@ -25,8 +25,9 @@ Include the copyright notice and license text when distributing copies of the pr
 
 | Component | Responsibility |
 | --- | --- |
-| `ActionsWatcherApp.swift` | App lifecycle, `NSStatusItem`, popover, notifications, and native preview rendering |
+| `ActionsWatcherApp.swift` | App lifecycle, `NSStatusItem`, popover, menu and shortcuts, notifications, and native preview rendering |
 | `MonitorEngine.swift` | Session, polling cycle, retries, failure investigation, and events |
+| `MonitorSummary.swift` | The single summary shown by the panel title and the menu bar icon, and Spanish plurals |
 | `MonitorLedger.swift` | Persistent memory of processed runs, open failures, and dismissals |
 | `Attention.swift` | Rules for what counts as an open failure |
 | `ReleaseTrain.swift` | Stages of a change from pull request to production |
@@ -34,15 +35,18 @@ Include the copyright notice and license text when distributing copies of the pr
 | `ClaudeHandoff.swift` | Prompt and link for Claude Code |
 | `MonitorStore.swift` | UI state, preferences, polling timer, and network changes |
 | `Notifier.swift` | macOS notifications and their actions |
-| `InboxViews.swift` | Failure and release cards and failure detail |
+| `RootView.swift`, `DashboardView.swift` | Panel screens, header, **Ahora**, and **Historial** |
+| `InboxRows.swift` | Failure, release, and run rows with their context menus |
+| `Components.swift` | Buttons, grouped rows, notices, and the scroll view that fits its content |
+| `SettingsWindow.swift`, `SettingsView.swift` | Settings window and its panes |
+| `RepositoriesView.swift`, `OnboardingView.swift` | Repository picker and first connection |
 | `Credentials.swift` | GitHub CLI token retrieval and personal access token storage in Keychain |
 | `GitHubClient.swift` | GET requests to GitHub, in-memory ETag caching, pagination, and rate limits |
 | `Models.swift` | Run states, workflow roles, repository validation, and sorting |
 | `WorkflowProgress.swift` | Progress counts, job priority, and commit hash abbreviation |
-| `ProgressVisuals.swift` | Progress ring, job cards, step bars, and activity indicators |
-| `RunDetailView.swift` | Job map and interactive step inspector |
-| `HandCursor.swift` | Pointing-hand cursor for enabled controls, including macOS 14 support |
-| `Theme.swift` | Palette, shared styles, and status presentation |
+| `ProgressVisuals.swift` | Status icons, stage track, step segments, and recent activity strip |
+| `RunDetailView.swift` | Cause of the failure and expandable job list |
+| `Theme.swift` | Adaptive colors, sizes, and time formats |
 
 The engine and the HTTP client are Swift actors, and UI state is isolated to the main actor. The engine returns a snapshot per cycle with the state to show and the events to announce. The interface makes no monitoring decisions.
 
@@ -52,15 +56,17 @@ A failed cycle retries after 30 seconds at the default interval and doubles up t
 
 Logs come from the step log endpoint, which redirects to temporary storage on another host. `RedirectGuard` removes the token from any redirect that leaves the API origin. If `LogExcerpt` does not recognize a cause, it shows the last lines and does not guess. To support another tool, add a rule and a test with a sample of its output.
 
-The app fetches paginated jobs for the run attempt when you open or refresh a run. The job map groups jobs by status, with failed, active, and waiting jobs prioritized in that order.
+The app fetches paginated jobs for the run attempt when you open or refresh a run. The list shows failed, active, and waiting jobs first, in that order, and groups canceled and skipped jobs at the end.
 
-Activity animations use `TimelineView` and pause when the popover closes. The macOS **Reduce Motion** setting disables continuous motion and animated transitions. The cursor implementation uses `pointerStyle` on macOS 15 and later and AppKit cursor rectangles on macOS 14.
+Activity animations use `TimelineView` and pause when the popover closes. The macOS **Reduce Motion** setting disables continuous motion and animated transitions.
+
+The panel is 380 points wide and grows with its content up to 600 points. It uses five system text styles, from `title3` to `caption`, a radius of 10 for groups and 6 for controls, and spacing of 4, 8, 12, or 16. Each screen has at most one prominent button. The popover sets its appearance from the app because, by default, it copies the menu bar, which can be dark in light mode. It also paints an opaque background so text stays readable over any window.
 
 ## Local data and bundle identity
 
 **ActionsWatcher** is the product, executable, and package name. The app keeps the original `dev.tavodev.actions-bar` identifier in `Info.plist` and in its Keychain service so existing installs retain their preferences and stored credentials. Changes to these identifiers require a data migration.
 
-Preferences store selected repositories, the account name, the connection mode, the polling interval, notification options, and clone folders. The ledger is a JSON file with mode `0600` in `~/Library/Application Support/ActionsWatcher/`. It never contains logs or tokens. Personal access tokens are stored in Keychain. Tokens retrieved from GitHub CLI and cached API responses are held in memory. Disconnecting from ActionsWatcher leaves the GitHub CLI session active.
+Preferences store selected repositories, the account name, the connection mode, the polling interval, the theme, notification options, and clone folders. The ledger is a JSON file with mode `0600` in `~/Library/Application Support/ActionsWatcher/`. It never contains logs or tokens. Personal access tokens are stored in Keychain. Tokens retrieved from GitHub CLI and cached API responses are held in memory. Disconnecting from ActionsWatcher leaves the GitHub CLI session active.
 
 ## Validation
 
@@ -80,7 +86,7 @@ With the bundle built and an active macOS desktop session, generate screenshots 
 build/ActionsWatcher.app/Contents/MacOS/ActionsWatcher --preview artifacts/previews
 ```
 
-Check `dashboard.png`, `history.png`, `calm.png`, `detail.png`, `job-inspector.png`, `detail-failure.png`, `detail-waiting.png`, `repositories.png`, `settings.png`, and `onboarding.png`. AppKit renders the native controls and needs access to macOS graphics services even when the build itself succeeds in a sandbox.
+The panel previews are `dashboard`, `undo`, `history`, `history-dismissed`, `calm`, `detail`, `detail-failure`, `detail-waiting`, `setup-repositories`, and `onboarding`. The settings previews are `settings-general`, `settings-repositories`, `settings-notifications`, and `settings-claude`. Each one has a dark `.png` and a `-light.png` version. AppKit renders the native controls and needs access to macOS graphics services even when the build itself succeeds in a sandbox.
 
 The command also captures three pairs of activity indicator frames. Compare them with Python 3.
 
@@ -100,4 +106,4 @@ for name, expected_equal in [
 PY
 ```
 
-For manual validation, connect to GitHub and select repositories. Open a run, switch between jobs and steps, check the cursor over interactive controls, and verify a completion notification. Repeat the animation and navigation checks with macOS **Reduce Motion** enabled.
+For manual validation, connect to GitHub and select repositories. Open a run, expand its jobs, dismiss a failure and undo it, try the shortcuts, open Settings, and verify a completion notification. Switch macOS between light and dark with the panel open. Repeat the animation and navigation checks with macOS **Reduce Motion** enabled.

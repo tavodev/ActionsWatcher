@@ -14,6 +14,13 @@
 - Avisos de ejecuciones que terminan entre consultas, durante la suspensión o con la app cerrada.
 - Inicio y recuperación sin red, cuenta de `gh` fija y nueva lectura del token si caduca.
 - Éxitos silenciosos de forma predeterminada. El ajuste anterior de éxitos no se conserva.
+- La app sigue la apariencia clara u oscura y el ajuste de contraste de tu Mac, o el tema claro u oscuro que elijas en **Ajustes**. Se retiraron el tema azul fijo y el cursor de mano.
+- Panel rediseñado que adapta su altura, agrupa filas relacionadas y destaca una sola acción a la vez.
+- Opción de deshacer un descarte o recuperarlo después desde **Historial**.
+- Un solo resumen para el panel y el icono de la barra de menús, que ya no indica calma si un repositorio no se pudo leer.
+- **Ajustes** se abre en su propia ventana e incluye repositorios, notificaciones y Claude Code.
+- Los jobs se despliegan en su lugar para mostrar sus pasos, y las filas tienen menús contextuales.
+- Atajos de teclado para pestañas, búsqueda, actualización, ajustes, cerrar y salir.
 - `scripts/install.sh` firma con una identidad estable e instala en `~/Applications`.
 - Corrección de pegar y seleccionar todo en los campos de texto, de las duraciones erróneas en ejecuciones antiguas y del consumo de CPU con el panel cerrado.
 

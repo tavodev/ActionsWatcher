@@ -31,11 +31,6 @@ public enum JobFocus {
         }.map(\.element)
     }
 
-    public static func preferred(in jobs: [WorkflowJob], selectedID: Int? = nil) -> WorkflowJob? {
-        if let selectedID, let selected = jobs.first(where: { $0.id == selectedID }) { return selected }
-        return ordered(jobs).first
-    }
-
     private static func priority(_ state: RunState) -> Int {
         switch state {
         case .failure: 0
